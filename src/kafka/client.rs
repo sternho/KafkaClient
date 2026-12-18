@@ -6,9 +6,9 @@ use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-use anyhow::{Context, Result, anyhow, bail};
+use anyhow::{Result, anyhow, bail};
 use kafka_protocol::messages::{
-    BrokerId, FindCoordinatorRequest, MetadataRequest, MetadataResponse, TopicName,
+    FindCoordinatorRequest, MetadataRequest, MetadataResponse, TopicName,
     metadata_request::MetadataRequestTopic,
 };
 use kafka_protocol::protocol::{Request, StrBytes};
@@ -242,12 +242,6 @@ impl Client {
         self.meta.lock().unwrap().coordinators.remove(group);
     }
 
-    pub fn broker_ids(&self) -> Vec<i32> {
-        let mut v: Vec<i32> = self.meta.lock().unwrap().brokers.keys().copied().collect();
-        v.sort();
-        v
-    }
-
     /// Closes every pooled connection.
     pub fn close(&self) {
         self.pool.lock().unwrap().clear();
@@ -270,19 +264,3 @@ pub fn is_connect_error(e: &anyhow::Error) -> bool {
         || s.contains("os error")
 }
 
-/// Groups partitions by their leader broker.
-pub fn leaders(md: &MetadataResponse, topic: &str) -> Result<HashMap<i32, i32>> {
-    let t = md
-        .topics
-        .iter()
-        .find(|t| t.name.as_ref().is_some_and(|n| n.0.as_str() == topic))
-        .ok_or_else(|| anyhow!("topic not found"))?;
-    if t.error_code != 0 {
-        return Err(anyhow!("{}", kerr(t.error_code))).context(format!("topic {topic}"));
-    }
-    Ok(t.partitions.iter().map(|p| (p.partition_index, p.leader_id.0)).collect())
-}
-
-pub fn bid(b: &BrokerId) -> i32 {
-    b.0
-}

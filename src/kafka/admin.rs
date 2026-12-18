@@ -80,7 +80,6 @@ pub struct PartitionInfo {
 
 #[derive(Clone, Debug, Default)]
 pub struct TopicDetail {
-    pub name: String,
     pub internal: bool,
     pub replication_factor: usize,
     pub partitions: Vec<PartitionInfo>,
@@ -374,11 +373,6 @@ impl Conn {
         Ok(md)
     }
 
-    pub fn partition_count(&self, topic: &str) -> Result<usize> {
-        let md = self.topic_metadata(topic)?;
-        Ok(md.topics[0].partitions.len())
-    }
-
     pub fn get_topic(&self, topic: &str) -> Result<TopicDetail> {
         let md = self.topic_metadata(topic)?;
         let t = &md.topics[0];
@@ -386,7 +380,7 @@ impl Conn {
         let starts = self.list_offsets(&md, &parts, EARLIEST).unwrap_or_default();
         let ends = self.list_offsets(&md, &parts, LATEST).unwrap_or_default();
         let sizes = self.topic_sizes(&md, Some(&[topic.to_string()]));
-        let mut d = TopicDetail { name: topic.to_string(), internal: t.is_internal, size: sizes.as_ref().map(|_| 0), ..Default::default() };
+        let mut d = TopicDetail { internal: t.is_internal, size: sizes.as_ref().map(|_| 0), ..Default::default() };
         let mut ps: Vec<_> = t.partitions.iter().collect();
         ps.sort_by_key(|p| p.partition_index);
         for p in ps {

@@ -125,8 +125,6 @@ pub struct PartitionRange {
     pub start: i64,
     /// High watermark when the scan began.
     pub end: i64,
-    /// Log start offset.
-    pub low: i64,
 }
 
 #[derive(Clone, Debug)]
@@ -201,7 +199,7 @@ impl Conn {
                     _ => end, // nothing at or after the time
                 },
             };
-            out.push(PartitionRange { partition: p, start, end, low });
+            out.push(PartitionRange { partition: p, start, end });
         }
         out.sort_by_key(|p| p.partition);
         Ok((out, leaders))

@@ -213,10 +213,6 @@ impl Compiled {
 }
 
 impl Matcher {
-    pub fn is_empty(&self) -> bool {
-        self.filters.is_empty()
-    }
-
     pub fn matches(&self, c: &mut Candidate) -> bool {
         if self.filters.is_empty() {
             return true;

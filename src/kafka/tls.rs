@@ -21,8 +21,15 @@ fn read_pem(pem: &str, file: &str, resolve: &dyn Fn(&str) -> String) -> Result<O
     std::fs::read(&p).map(Some).with_context(|| format!("read {file}"))
 }
 
+/// The ring crypto provider: pure Rust plus a little C, no extra build
+/// tools. (aws-lc-rs would add post-quantum key exchange but needs NASM.)
+#[allow(deprecated)]
+pub fn ring_provider() -> rustls::crypto::CryptoProvider {
+    rustls::crypto::ring::default_provider()
+}
+
 fn provider() -> Arc<rustls::crypto::CryptoProvider> {
-    Arc::new(rustls::crypto::ring::default_provider())
+    Arc::new(ring_provider())
 }
 
 /// Builds a client TLS config. Without a CA, the Windows certificate store

@@ -115,3 +115,26 @@ fn live_end_to_end() {
     assert_eq!(c.get_topic(&topic).unwrap().messages, 0);
     c.delete_topic(&topic).unwrap();
 }
+
+/// Seeds a demo topic for trying the UI:
+/// KAFKA_TEST_BOOTSTRAP=localhost:9092 cargo test live_seed -- --ignored
+#[test]
+#[ignore]
+fn live_seed_demo() {
+    let Some(mut c) = conn() else { return };
+    Arc::get_mut(&mut c).unwrap().cluster.read_only = false;
+    let r = c
+        .produce("kc-demo", &ProduceReq {
+            key: Some("order-{{i}}".into()),
+            key_format: "string".into(),
+            value: Some(r#"{"orderId":"{{uuid}}","n":{{i}},"customer":{"id":"c{{random}}","name":"陳大文"},"items":[{"sku":"A-1","qty":2}],"note":"測試訊息 テスト"}"#.into()),
+            value_format: "json".into(),
+            headers: vec![("source".into(), "kafkaclient-demo".into())],
+            partition: -1,
+            count: 300,
+            interpolate: true,
+            ..Default::default()
+        })
+        .unwrap();
+    assert_eq!(r.count, 300);
+}

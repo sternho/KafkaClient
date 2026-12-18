@@ -52,7 +52,6 @@ impl Schema {
 #[derive(Debug)]
 pub struct RegError {
     pub status: u16,
-    pub code: i64,
     pub message: String,
 }
 
@@ -213,7 +212,7 @@ impl Registry {
             if message.is_empty() && status == 401 {
                 message = "unauthorized: check the Schema Registry username/password or token".into();
             }
-            return Err(RegError { status, code: v["error_code"].as_i64().unwrap_or(0), message }.into());
+            return Err(RegError { status, message }.into());
         }
         if text.trim().is_empty() {
             return Ok(serde_json::Value::Null);
@@ -409,7 +408,7 @@ pub fn http_agent(t: &crate::config::Tls, resolve: &dyn Fn(&str) -> String) -> R
     use ureq::tls::{Certificate, ClientCert, PrivateKey, RootCerts, TlsConfig, TlsProvider};
     let mut tc = TlsConfig::builder()
         .provider(TlsProvider::Rustls)
-        .unversioned_rustls_crypto_provider(Arc::new(rustls::crypto::ring::default_provider()))
+        .unversioned_rustls_crypto_provider(Arc::new(crate::kafka::tls::ring_provider()))
         .disable_verification(t.insecure_skip_verify);
     if let Some(ca) = read(&t.ca_pem, &t.ca_file, resolve)? {
         let certs: Vec<Certificate<'static>> = ureq::tls::parse_pem(&ca)

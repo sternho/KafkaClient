@@ -1,18 +1,14 @@
-# Builds the frontend and kafkaclient.exe on Windows.
-# Requires Go (https://go.dev/dl/) and Node.js (https://nodejs.org/).
-# Usage: powershell -ExecutionPolicy Bypass -File build.ps1
+# Builds dist/kafkaclient.exe (a single native Windows executable).
+# Requires Rust (https://rustup.rs) with the MSVC toolchain and the
+# Visual Studio Build Tools ("Desktop development with C++").
+# Usage: powershell -ExecutionPolicy Bypass -File build.ps1 [version]
+param([string]$Version = "")
 $ErrorActionPreference = 'Stop'
 Set-Location $PSScriptRoot
-$version = (git describe --tags --always --dirty 2>$null)
-if (-not $version) { $version = 'dev' }
-
-Push-Location frontend
-npm ci
-npm run build
-Pop-Location
-New-Item -ItemType File -Force web/dist/.gitkeep | Out-Null
-
+if (-not $Version) { $Version = (git describe --tags --always --dirty 2>$null) }
+if ($Version) { $env:KAFKACLIENT_VERSION = $Version }
+cargo build --release --locked
+if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 New-Item -ItemType Directory -Force dist | Out-Null
-$env:CGO_ENABLED = '0'
-go build -trimpath -ldflags "-s -w -X main.version=$version" -o dist/kafkaclient.exe .
-Write-Host "Built dist/kafkaclient.exe"
+Copy-Item target/release/kafkaclient.exe dist/kafkaclient.exe -Force
+Write-Host "Built dist/kafkaclient.exe ($Version)"

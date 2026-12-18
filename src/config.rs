@@ -444,14 +444,6 @@ impl Store {
         self.path.parent().map(Path::to_path_buf).unwrap_or_default()
     }
 
-    /// Makes a relative path absolute against the config dir.
-    pub fn resolve_path(&self, p: &str) -> String {
-        if p.is_empty() || Path::new(p).is_absolute() {
-            return p.to_string();
-        }
-        self.dir().join(p).to_string_lossy().into_owned()
-    }
-
     fn save(&self) -> Result<()> {
         let text = serde_yaml::to_string(&self.data)?;
         let tmp = self.path.with_extension("yaml.tmp");

@@ -12,14 +12,14 @@ use bytes::{BufMut, Bytes, BytesMut};
 use kafka_protocol::messages::{
     ApiKey, ApiVersionsRequest, RequestHeader, ResponseHeader, SaslAuthenticateRequest, SaslHandshakeRequest,
 };
-use kafka_protocol::protocol::{Decodable, Encodable, HeaderVersion, Message as _, Request, StrBytes};
+use kafka_protocol::protocol::{Decodable, Encodable, HeaderVersion, Request, StrBytes};
 use rustls::{ClientConfig, ClientConnection, StreamOwned};
 
 use super::errors::kerr;
 use super::sasl::Mechanism;
 
 pub const SOFTWARE_NAME: &str = "kafkaclient-ui";
-pub const SOFTWARE_VERSION: &str = env!("CARGO_PKG_VERSION");
+pub const SOFTWARE_VERSION: &str = crate::VERSION;
 
 /// What every broker connection of a cluster needs.
 #[derive(Clone)]
@@ -154,11 +154,6 @@ impl BrokerConn {
             c.authenticate(m.as_ref(), &host, s).with_context(|| format!("SASL authentication with {addr}"))?;
         }
         Ok(c)
-    }
-
-    /// The broker's supported version range for an API, if any.
-    pub fn api_range(&self, key: i16) -> Option<(i16, i16)> {
-        self.versions.get(&key).copied()
     }
 
     pub fn all_versions(&self) -> &HashMap<i16, (i16, i16)> {
