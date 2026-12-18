@@ -11,13 +11,19 @@ pub struct Task<T> {
 
 impl<T> Default for Task<T> {
     fn default() -> Self {
-        Task { rx: None, result: None }
+        Task {
+            rx: None,
+            result: None,
+        }
     }
 }
 
 impl<T: Send + 'static> Task<T> {
     /// Starts f on a new thread; the window repaints when it finishes.
-    pub fn spawn(ctx: &egui::Context, f: impl FnOnce() -> anyhow::Result<T> + Send + 'static) -> Task<T> {
+    pub fn spawn(
+        ctx: &egui::Context,
+        f: impl FnOnce() -> anyhow::Result<T> + Send + 'static,
+    ) -> Task<T> {
         let (tx, rx) = channel();
         let ctx = ctx.clone();
         std::thread::spawn(move || {
@@ -27,12 +33,19 @@ impl<T: Send + 'static> Task<T> {
             let _ = tx.send(r);
             ctx.request_repaint();
         });
-        Task { rx: Some(rx), result: None }
+        Task {
+            rx: Some(rx),
+            result: None,
+        }
     }
 
     /// Restarts the job, keeping the previous result visible until the new
     /// one arrives.
-    pub fn respawn(&mut self, ctx: &egui::Context, f: impl FnOnce() -> anyhow::Result<T> + Send + 'static) {
+    pub fn respawn(
+        &mut self,
+        ctx: &egui::Context,
+        f: impl FnOnce() -> anyhow::Result<T> + Send + 'static,
+    ) {
         let prev = self.result.take();
         *self = Task::spawn(ctx, f);
         self.result = prev;
@@ -69,7 +82,10 @@ impl<T: Send + 'static> Task<T> {
     }
 
     pub fn err(&self) -> Option<&str> {
-        self.result.as_ref().and_then(|r| r.as_ref().err()).map(|s| s.as_str())
+        self.result
+            .as_ref()
+            .and_then(|r| r.as_ref().err())
+            .map(|s| s.as_str())
     }
 
     pub fn clear(&mut self) {

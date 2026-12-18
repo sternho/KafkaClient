@@ -43,6 +43,8 @@ pub enum Action {
     /// Opens a topic on its Produce tab.
     ProduceTo(String),
     OpenGroup(String),
+    /// Opens a group with the offset reset form showing.
+    ResetGroup(String),
     OpenSubject(String),
     Toast(String),
     SaveTemplate(Template),
@@ -117,7 +119,11 @@ pub struct App {
     load_error: Option<String>,
 }
 
-pub const THEMES: [(&str, &str); 3] = [("system", "Theme: system"), ("light", "Theme: light"), ("dark", "Theme: dark")];
+pub const THEMES: [(&str, &str); 3] = [
+    ("system", "Theme: system"),
+    ("light", "Theme: light"),
+    ("dark", "Theme: dark"),
+];
 
 fn apply_theme(ctx: &egui::Context, t: &str) {
     ctx.set_theme(match t {
@@ -132,10 +138,17 @@ fn apply_theme(ctx: &egui::Context, t: &str) {
 fn install_fonts(ctx: &egui::Context) {
     let mut fonts = egui::FontDefinitions::default();
     let windir = std::env::var("WINDIR").unwrap_or_else(|_| "C:\\Windows".into());
-    for (name, file) in [("cjk", "msjh.ttc"), ("cjk", "msyh.ttc"), ("cjk", "YuGothM.ttc"), ("cjk", "malgun.ttf")] {
+    for (name, file) in [
+        ("cjk", "msjh.ttc"),
+        ("cjk", "msyh.ttc"),
+        ("cjk", "YuGothM.ttc"),
+        ("cjk", "malgun.ttf"),
+    ] {
         let path = std::path::Path::new(&windir).join("Fonts").join(file);
         if let Ok(bytes) = std::fs::read(&path) {
-            fonts.font_data.insert(name.to_owned(), Arc::new(egui::FontData::from_owned(bytes)));
+            fonts
+                .font_data
+                .insert(name.to_owned(), Arc::new(egui::FontData::from_owned(bytes)));
             for fam in [egui::FontFamily::Proportional, egui::FontFamily::Monospace] {
                 fonts.families.entry(fam).or_default().push(name.to_owned());
             }
@@ -156,13 +169,26 @@ impl App {
             Ok(s) => (s, None),
             Err(e) => {
                 // Fall back to an in-memory store next to the exe so the window opens.
-                let p = std::env::temp_dir().join(format!("kafkaclient-{}.yaml", crate::config::new_id()));
+                let p = std::env::temp_dir()
+                    .join(format!("kafkaclient-{}.yaml", crate::config::new_id()));
                 (Store::load(&p).expect("temp config"), Some(e))
             }
         };
         apply_theme(&cc.egui_ctx, store.theme());
-        let env = Env { client_id: store.client_id().to_string(), config_dir: store.dir() };
-        App { store, env, conns: HashMap::new(), tabs: vec![], active: None, clusters: Default::default(), toasts: vec![], load_error }
+        let env = Env {
+            client_id: store.client_id().to_string(),
+            config_dir: store.dir(),
+        };
+        App {
+            store,
+            env,
+            conns: HashMap::new(),
+            tabs: vec![],
+            active: None,
+            clusters: Default::default(),
+            toasts: vec![],
+            load_error,
+        }
     }
 
     fn conn(&mut self, id: &str) -> Result<Arc<Conn>, String> {
@@ -181,7 +207,9 @@ impl App {
             self.active = Some(i);
             return;
         }
-        let Some(c) = self.store.cluster(id) else { return };
+        let Some(c) = self.store.cluster(id) else {
+            return;
+        };
         self.tabs.push(ClusterTab::new(id, &c.name));
         self.active = Some(self.tabs.len() - 1);
     }
@@ -192,7 +220,11 @@ impl App {
             std::thread::spawn(move || c.client.close());
         }
         if let Some(i) = self.tabs.iter().position(|t| t.id == id) {
-            let name = self.store.cluster(id).map(|c| c.name.clone()).unwrap_or_default();
+            let name = self
+                .store
+                .cluster(id)
+                .map(|c| c.name.clone())
+                .unwrap_or_default();
             let page = self.tabs[i].page;
             self.tabs[i] = ClusterTab::new(id, &name);
             self.tabs[i].page = match page {
@@ -220,23 +252,37 @@ impl App {
     }
 
     fn toast(&mut self, s: impl Into<String>) {
-        self.toasts.push(Toast { text: s.into(), at: Instant::now() });
+        self.toasts.push(Toast {
+            text: s.into(),
+            at: Instant::now(),
+        });
     }
 
     fn top_bar(&mut self, ui: &mut egui::Ui) {
         ui.horizontal(|ui| {
             ui.label(RichText::new("KafkaClient").strong().size(16.0));
             ui.add_space(8.0);
-            if ui.selectable_label(self.active.is_none(), "Clusters").clicked() {
+            if ui
+                .selectable_label(self.active.is_none(), "Clusters")
+                .clicked()
+            {
                 self.active = None;
             }
             let mut close = None;
             for (i, t) in self.tabs.iter().enumerate() {
-                let color = self.store.cluster(&t.id).map(|c| c.color.clone()).unwrap_or_default();
+                let color = self
+                    .store
+                    .cluster(&t.id)
+                    .map(|c| c.color.clone())
+                    .unwrap_or_default();
                 let selected = self.active == Some(i);
                 ui.scope(|ui| {
                     egui::Frame::new()
-                        .fill(if selected { ui.visuals().selection.bg_fill.gamma_multiply(0.35) } else { ui.visuals().faint_bg_color })
+                        .fill(if selected {
+                            ui.visuals().selection.bg_fill.gamma_multiply(0.35)
+                        } else {
+                            ui.visuals().faint_bg_color
+                        })
                         .corner_radius(4.0)
                         .inner_margin(egui::Margin::symmetric(6, 2))
                         .show(ui, |ui| {
@@ -244,10 +290,20 @@ impl App {
                                 if let Some(c) = parse_color(&color) {
                                     widgets::color_dot(ui, Some(c), 10.0);
                                 }
-                                if ui.add(egui::Label::new(RichText::new(&t.name).strong()).sense(egui::Sense::click())).clicked() {
+                                if ui
+                                    .add(
+                                        egui::Label::new(RichText::new(&t.name).strong())
+                                            .sense(egui::Sense::click()),
+                                    )
+                                    .clicked()
+                                {
                                     self.active = Some(i);
                                 }
-                                if ui.add(egui::Button::new("×").frame(false)).on_hover_text("Close tab").clicked() {
+                                if ui
+                                    .add(egui::Button::new("×").frame(false))
+                                    .on_hover_text("Close tab")
+                                    .clicked()
+                                {
                                     close = Some(i);
                                 }
                             });
@@ -257,7 +313,11 @@ impl App {
             if let Some(i) = close {
                 self.close_tab(i);
             }
-            if ui.button("+").on_hover_text("Open another cluster").clicked() {
+            if ui
+                .button("+")
+                .on_hover_text("Open another cluster")
+                .clicked()
+            {
                 self.active = None;
             }
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
@@ -294,6 +354,7 @@ impl App {
         let has_registry = conn.registry.is_some();
         let tab = &mut self.tabs[i];
         egui::Panel::left("nav").resizable(false).exact_size(170.0).show(ui, |ui| {
+          ui.with_layout(egui::Layout::top_down_justified(egui::Align::LEFT), |ui| {
             ui.add_space(6.0);
             ui.label(RichText::new(&tab.name).strong().size(15.0));
             if read_only {
@@ -312,7 +373,7 @@ impl App {
             for (p, label, group) in items {
                 let selected = group.contains(&tab.page);
                 let text = if p == Page::Schemas && !has_registry { RichText::new(label).color(widgets::muted(ui)) } else { RichText::new(label) };
-                if ui.add_sized([ui.available_width(), 26.0], egui::Button::selectable(selected, text)).clicked() {
+                if ui.add(egui::Button::selectable(selected, text).min_size(egui::vec2(0.0, 26.0))).clicked() {
                     tab.page = p;
                 }
             }
@@ -336,10 +397,16 @@ impl App {
                 }
             }
         });
+        });
         let mut actions = vec![];
         let templates = self.store.templates().to_vec();
         egui::CentralPanel::default().show(ui, |ui| {
-            let mut cx = Ctx { conn: conn.clone(), egui: ui.ctx().clone(), actions: &mut actions, templates: &templates };
+            let mut cx = Ctx {
+                conn: conn.clone(),
+                egui: ui.ctx().clone(),
+                actions: &mut actions,
+                templates: &templates,
+            };
             match tab.page {
                 Page::Overview => tab.overview.ui(ui, &mut cx),
                 Page::Topics => tab.topics.ui(ui, &mut cx),
@@ -386,6 +453,15 @@ impl App {
                     }
                     tab.page = Page::Group;
                 }
+                Action::ResetGroup(g) => {
+                    if tab.group.as_ref().is_none_or(|x| x.name != g) {
+                        tab.group = Some(groups::GroupPage::new(&g));
+                    }
+                    if let Some(gp) = &mut tab.group {
+                        gp.show_reset();
+                    }
+                    tab.page = Page::Group;
+                }
                 Action::OpenSubject(s) => {
                     if tab.subject.as_ref().is_none_or(|x| x.subject != s) {
                         tab.subject = Some(schemas::SubjectPage::new(&s));
@@ -407,18 +483,21 @@ impl App {
     }
 
     fn toasts_ui(&mut self, ctx: &egui::Context) {
-        self.toasts.retain(|t| t.at.elapsed() < Duration::from_secs(5));
+        self.toasts
+            .retain(|t| t.at.elapsed() < Duration::from_secs(5));
         if self.toasts.is_empty() {
             return;
         }
-        egui::Area::new(egui::Id::unique("toasts")).anchor(egui::Align2::RIGHT_BOTTOM, [-16.0, -16.0]).show(ctx, |ui| {
-            for t in &self.toasts {
-                egui::Frame::popup(ui.style()).show(ui, |ui| {
-                    ui.set_max_width(380.0);
-                    ui.add(egui::Label::new(&t.text).wrap());
-                });
-            }
-        });
+        egui::Area::new(egui::Id::unique("toasts"))
+            .anchor(egui::Align2::RIGHT_BOTTOM, [-16.0, -16.0])
+            .show(ctx, |ui| {
+                for t in &self.toasts {
+                    egui::Frame::popup(ui.style()).show(ui, |ui| {
+                        ui.set_max_width(380.0);
+                        ui.add(egui::Label::new(&t.text).wrap());
+                    });
+                }
+            });
         ctx.request_repaint_after(Duration::from_millis(500));
     }
 }
@@ -442,7 +521,10 @@ impl eframe::App for App {
         if let Some(e) = &self.load_error {
             let e = e.clone();
             egui::Panel::top("load-error").show(ui, |ui| {
-                widgets::error_box(ui, &format!("Cannot read the settings file: {e}. Changes will not be saved."));
+                widgets::error_box(
+                    ui,
+                    &format!("Cannot read the settings file: {e}. Changes will not be saved."),
+                );
             });
         }
         match self.active {
@@ -456,7 +538,10 @@ impl eframe::App for App {
                     open = r.open;
                     changed = r.changed;
                     if let Some(t) = r.toast {
-                        self.toasts.push(Toast { text: t, at: Instant::now() });
+                        self.toasts.push(Toast {
+                            text: t,
+                            at: Instant::now(),
+                        });
                     }
                 });
                 for id in changed {

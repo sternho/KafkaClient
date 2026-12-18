@@ -18,7 +18,9 @@ fn read_pem(pem: &str, file: &str, resolve: &dyn Fn(&str) -> String) -> Result<O
         return Ok(None);
     }
     let p = resolve(file);
-    std::fs::read(&p).map(Some).with_context(|| format!("read {file}"))
+    std::fs::read(&p)
+        .map(Some)
+        .with_context(|| format!("read {file}"))
 }
 
 /// The ring crypto provider: pure Rust plus a little C, no extra build
@@ -38,13 +40,17 @@ pub fn client_config(t: &Tls, resolve: &dyn Fn(&str) -> String) -> Result<Arc<Cl
     let builder = ClientConfig::builder_with_provider(provider())
         .with_protocol_versions(&[&rustls::version::TLS13, &rustls::version::TLS12])?;
     let builder = if t.insecure_skip_verify {
-        builder.dangerous().with_custom_certificate_verifier(Arc::new(NoVerify(provider())))
+        builder
+            .dangerous()
+            .with_custom_certificate_verifier(Arc::new(NoVerify(provider())))
     } else {
         let mut roots = RootCertStore::empty();
         if let Some(ca) = read_pem(&t.ca_pem, &t.ca_file, resolve)? {
             let mut n = 0;
             for c in rustls_pemfile::certs(&mut BufReader::new(&ca[..])) {
-                roots.add(c.context("CA certificate")?).context("CA certificate")?;
+                roots
+                    .add(c.context("CA certificate")?)
+                    .context("CA certificate")?;
                 n += 1;
             }
             if n == 0 {
@@ -64,16 +70,23 @@ pub fn client_config(t: &Tls, resolve: &dyn Fn(&str) -> String) -> Result<Arc<Cl
     let cfg = match (cert, key) {
         (None, None) => builder.with_no_client_auth(),
         (Some(cert), Some(key)) => {
-            let chain: Vec<CertificateDer<'static>> = rustls_pemfile::certs(&mut BufReader::new(&cert[..]))
-                .collect::<std::result::Result<_, _>>()
-                .context("client certificate")?;
+            let chain: Vec<CertificateDer<'static>> =
+                rustls_pemfile::certs(&mut BufReader::new(&cert[..]))
+                    .collect::<std::result::Result<_, _>>()
+                    .context("client certificate")?;
             if chain.is_empty() {
                 bail!("client certificate: no PEM certificate found");
             }
-            let key: PrivateKeyDer<'static> = rustls_pemfile::private_key(&mut BufReader::new(&key[..]))
-                .context("client key")?
-                .ok_or_else(|| anyhow!("client key: no PEM private key found (encrypted keys are not supported)"))?;
-            builder.with_client_auth_cert(chain, key).context("client certificate")?
+            let key: PrivateKeyDer<'static> = rustls_pemfile::private_key(&mut BufReader::new(
+                &key[..],
+            ))
+            .context("client key")?
+            .ok_or_else(|| {
+                anyhow!("client key: no PEM private key found (encrypted keys are not supported)")
+            })?;
+            builder
+                .with_client_auth_cert(chain, key)
+                .context("client certificate")?
         }
         _ => bail!("client certificate and key must both be set"),
     };

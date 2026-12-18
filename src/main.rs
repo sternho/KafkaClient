@@ -28,12 +28,20 @@ fn icon() -> egui::IconData {
             let i = (y * n + x) * 4;
             if d <= c {
                 let ring = (d - c * 0.55).abs() < c * 0.12 || d < c * 0.2;
-                let (r, g, b) = if ring { (255, 255, 255) } else { (35, 110, 230) };
+                let (r, g, b) = if ring {
+                    (255, 255, 255)
+                } else {
+                    (35, 110, 230)
+                };
                 rgba[i..i + 4].copy_from_slice(&[r, g, b, 255]);
             }
         }
     }
-    egui::IconData { rgba, width: n as u32, height: n as u32 }
+    egui::IconData {
+        rgba,
+        width: n as u32,
+        height: n as u32,
+    }
 }
 
 fn main() -> eframe::Result {
@@ -61,5 +69,9 @@ fn main() -> eframe::Result {
         persist_window: false,
         ..Default::default()
     };
-    eframe::run_native("KafkaClient", options, Box::new(move |cc| Ok(Box::new(ui::App::new(cc, store)))))
+    eframe::run_native(
+        "KafkaClient",
+        options,
+        Box::new(move |cc| Ok(Box::new(ui::App::new(cc, store)))),
+    )
 }

@@ -37,11 +37,17 @@ impl ProducePage {
             key: String::new(),
             key_null: false,
             key_format: "string".into(),
-            key_schema: SchemaRef { subject: format!("{topic}-key"), ..Default::default() },
+            key_schema: SchemaRef {
+                subject: format!("{topic}-key"),
+                ..Default::default()
+            },
             value: String::new(),
             value_null: false,
             value_format: "string".into(),
-            value_schema: SchemaRef { subject: format!("{topic}-value"), ..Default::default() },
+            value_schema: SchemaRef {
+                subject: format!("{topic}-value"),
+                ..Default::default()
+            },
             headers: vec![],
             partition: -1,
             count: 1,
@@ -59,11 +65,23 @@ impl ProducePage {
         self.template_name = t.name.clone();
         self.key = t.key.clone();
         self.key_null = t.key_format == "null";
-        self.key_format = if t.key_format.is_empty() || t.key_format == "null" { "string".into() } else { t.key_format.clone() };
+        self.key_format = if t.key_format.is_empty() || t.key_format == "null" {
+            "string".into()
+        } else {
+            t.key_format.clone()
+        };
         self.value = t.value.clone();
         self.value_null = t.value_format == "null";
-        self.value_format = if t.value_format.is_empty() || t.value_format == "null" { "string".into() } else { t.value_format.clone() };
-        self.headers = t.headers.iter().map(|h| (h.key.clone(), h.value.clone())).collect();
+        self.value_format = if t.value_format.is_empty() || t.value_format == "null" {
+            "string".into()
+        } else {
+            t.value_format.clone()
+        };
+        self.headers = t
+            .headers
+            .iter()
+            .map(|h| (h.key.clone(), h.value.clone()))
+            .collect();
         if let Some(s) = &t.key_schema {
             self.key_schema = s.clone();
         }
@@ -78,35 +96,67 @@ impl ProducePage {
             name: self.template_name.trim().to_string(),
             topic: self.topic.clone(),
             key: self.key.clone(),
-            key_format: if self.key_null { "null".into() } else { self.key_format.clone() },
+            key_format: if self.key_null {
+                "null".into()
+            } else {
+                self.key_format.clone()
+            },
             value: self.value.clone(),
-            value_format: if self.value_null { "null".into() } else { self.value_format.clone() },
-            headers: self.headers.iter().map(|(k, v)| Header { key: k.clone(), value: v.clone() }).collect(),
+            value_format: if self.value_null {
+                "null".into()
+            } else {
+                self.value_format.clone()
+            },
+            headers: self
+                .headers
+                .iter()
+                .map(|(k, v)| Header {
+                    key: k.clone(),
+                    value: v.clone(),
+                })
+                .collect(),
             key_schema: (self.key_format == FMT_SCHEMA).then(|| self.key_schema.clone()),
             value_schema: (self.value_format == FMT_SCHEMA).then(|| self.value_schema.clone()),
         }
     }
 
-    fn schema_ui(ui: &mut Ui, id: &str, s: &mut SchemaRef, subjects: Option<&Vec<String>>, messages: Option<&Vec<String>>) {
+    fn schema_ui(
+        ui: &mut Ui,
+        id: &str,
+        s: &mut SchemaRef,
+        subjects: Option<&Vec<String>>,
+        messages: Option<&Vec<String>>,
+    ) {
         ui.horizontal(|ui| {
             ui.label("Subject");
-            egui::ComboBox::from_id_salt((id, "subj")).selected_text(s.subject.as_str()).width(260.0).show_ui(ui, |ui| {
-                ui.add(egui::TextEdit::singleline(&mut s.subject).hint_text("subject"));
-                if let Some(list) = subjects {
-                    for x in list {
-                        if ui.selectable_label(&s.subject == x, x).clicked() {
-                            s.subject = x.clone();
+            egui::ComboBox::from_id_salt((id, "subj"))
+                .selected_text(s.subject.as_str())
+                .width(260.0)
+                .show_ui(ui, |ui| {
+                    ui.add(egui::TextEdit::singleline(&mut s.subject).hint_text("subject"));
+                    if let Some(list) = subjects {
+                        for x in list {
+                            if ui.selectable_label(&s.subject == x, x).clicked() {
+                                s.subject = x.clone();
+                            }
                         }
                     }
-                }
-            });
+                });
             ui.label("Version");
-            ui.add(egui::TextEdit::singleline(&mut s.version).hint_text("latest").desired_width(60.0));
+            ui.add(
+                egui::TextEdit::singleline(&mut s.version)
+                    .hint_text("latest")
+                    .desired_width(60.0),
+            );
             if let Some(ms) = messages
                 && !ms.is_empty()
             {
                 ui.label("Message");
-                let mut m = if s.message.is_empty() { ms[0].clone() } else { s.message.clone() };
+                let mut m = if s.message.is_empty() {
+                    ms[0].clone()
+                } else {
+                    s.message.clone()
+                };
                 let opts: Vec<&str> = ms.iter().map(String::as_str).collect();
                 if combo(ui, (id, "msg"), &mut m, &opts, 200.0) {
                     s.message = m;
@@ -120,7 +170,10 @@ impl ProducePage {
         self.subjects.poll();
         self.messages.poll();
         if cx.read_only() {
-            widgets::info_box(ui, "The cluster is read-only. Edit the cluster profile to allow producing.");
+            widgets::info_box(
+                ui,
+                "The cluster is read-only. Edit the cluster profile to allow producing.",
+            );
             return;
         }
         let uses_schema = self.key_format == FMT_SCHEMA || self.value_format == FMT_SCHEMA;
@@ -128,10 +181,16 @@ impl ProducePage {
             let conn = cx.conn.clone();
             self.subjects = Task::spawn(&cx.egui, move || conn.registry()?.subjects(false));
         }
-        if self.value_format == FMT_SCHEMA && self.messages.is_idle() && cx.conn.registry.is_some() && !self.value_schema.subject.is_empty() {
+        if self.value_format == FMT_SCHEMA
+            && self.messages.is_idle()
+            && cx.conn.registry.is_some()
+            && !self.value_schema.subject.is_empty()
+        {
             let conn = cx.conn.clone();
             let s = self.value_schema.clone();
-            self.messages = Task::spawn(&cx.egui, move || Ok(conn.registry()?.subject_messages(&s.subject, &s.version)?.1));
+            self.messages = Task::spawn(&cx.egui, move || {
+                Ok(conn.registry()?.subject_messages(&s.subject, &s.version)?.1)
+            });
         }
 
         egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {

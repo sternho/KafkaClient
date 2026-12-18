@@ -106,9 +106,17 @@ impl MessagesPage {
     }
 
     fn build(&self) -> Result<ConsumeReq, String> {
-        let mut fs = FilterSet { or: self.or, filters: self.filters.clone() };
+        let mut fs = FilterSet {
+            or: self.or,
+            filters: self.filters.clone(),
+        };
         if !self.search.trim().is_empty() {
-            let text = Filter { field: "any".into(), op: "contains".into(), value: self.search.trim().to_string(), ..Default::default() };
+            let text = Filter {
+                field: "any".into(),
+                op: "contains".into(),
+                value: self.search.trim().to_string(),
+                ..Default::default()
+            };
             if fs.or && !fs.filters.is_empty() {
                 // "text AND (a OR b)" cannot be expressed; keep it simple.
                 return Err("use either the search box or OR conditions, not both".into());
@@ -126,7 +134,11 @@ impl MessagesPage {
             .partitions
             .split([',', ' '])
             .filter(|s| !s.trim().is_empty())
-            .map(|s| s.trim().parse::<i32>().map_err(|_| format!("invalid partition {s:?}")))
+            .map(|s| {
+                s.trim()
+                    .parse::<i32>()
+                    .map_err(|_| format!("invalid partition {s:?}"))
+            })
             .collect::<Result<_, _>>()?;
         let mut r = ConsumeReq {
             start,
@@ -142,9 +154,11 @@ impl MessagesPage {
             ..Default::default()
         };
         if start == Start::Timestamp {
-            r.timestamp = widgets::parse_time(&self.from).ok_or("enter the From date/time as YYYY-MM-DD HH:MM:SS")?;
+            r.timestamp = widgets::parse_time(&self.from)
+                .ok_or("enter the From date/time as YYYY-MM-DD HH:MM:SS")?;
             if !self.until.trim().is_empty() {
-                r.end_timestamp = widgets::parse_time(&self.until).ok_or("enter the Until date/time as YYYY-MM-DD HH:MM:SS")?;
+                r.end_timestamp = widgets::parse_time(&self.until)
+                    .ok_or("enter the Until date/time as YYYY-MM-DD HH:MM:SS")?;
             }
         }
         r.validate().map_err(|e| format!("{e:#}"))?;
@@ -199,12 +213,26 @@ impl MessagesPage {
                     self.messages.push(*m);
                     self.matched = self.messages.len() as u64;
                 }
-                Ok(Event::Progress { scanned, matched, elapsed_ms }) => {
+                Ok(Event::Progress {
+                    scanned,
+                    matched,
+                    elapsed_ms,
+                }) => {
                     self.scanned = scanned;
                     self.matched = matched;
-                    self.status = format!("Reading… scanned {} · matched {} · {:.1}s", fmt_count(scanned as i64), fmt_count(matched as i64), elapsed_ms as f64 / 1000.0);
+                    self.status = format!(
+                        "Reading… scanned {} · matched {} · {:.1}s",
+                        fmt_count(scanned as i64),
+                        fmt_count(matched as i64),
+                        elapsed_ms as f64 / 1000.0
+                    );
                 }
-                Ok(Event::Done { reason, scanned, matched, elapsed_ms }) => {
+                Ok(Event::Done {
+                    reason,
+                    scanned,
+                    matched,
+                    elapsed_ms,
+                }) => {
                     self.scanned = scanned;
                     self.matched = matched;
                     let why = match reason.as_str() {
@@ -214,7 +242,12 @@ impl MessagesPage {
                         "stopped" => "stopped",
                         _ => "end of range",
                     };
-                    self.status = format!("Done ({why}): scanned {} · matched {} · {:.1}s", fmt_count(scanned as i64), fmt_count(matched as i64), elapsed_ms as f64 / 1000.0);
+                    self.status = format!(
+                        "Done ({why}): scanned {} · matched {} · {:.1}s",
+                        fmt_count(scanned as i64),
+                        fmt_count(matched as i64),
+                        elapsed_ms as f64 / 1000.0
+                    );
                     finished = true;
                 }
                 Ok(Event::Error(e)) => {
@@ -245,8 +278,15 @@ impl MessagesPage {
             combo_labeled(ui, "start", &mut self.start, &STARTS, 190.0);
             match self.start.as_str() {
                 "lastN" | "earliest" | "offset" | "latest" => {
-                    ui.label(if self.start == "lastN" { "N" } else { "Max messages" });
-                    ui.add(egui::DragValue::new(&mut self.limit).range(1..=crate::kafka::consume::MAX_LIMIT));
+                    ui.label(if self.start == "lastN" {
+                        "N"
+                    } else {
+                        "Max messages"
+                    });
+                    ui.add(
+                        egui::DragValue::new(&mut self.limit)
+                            .range(1..=crate::kafka::consume::MAX_LIMIT),
+                    );
                 }
                 _ => {}
             }
@@ -256,33 +296,69 @@ impl MessagesPage {
             }
             if self.start == "timestamp" {
                 ui.label("Max messages");
-                ui.add(egui::DragValue::new(&mut self.limit).range(1..=crate::kafka::consume::MAX_LIMIT));
+                ui.add(
+                    egui::DragValue::new(&mut self.limit)
+                        .range(1..=crate::kafka::consume::MAX_LIMIT),
+                );
             }
             ui.label("Partitions");
-            ui.add(egui::TextEdit::singleline(&mut self.partitions).hint_text(if partitions > 0 { format!("all (0–{})", partitions - 1) } else { "all".into() }).desired_width(90.0));
+            ui.add(
+                egui::TextEdit::singleline(&mut self.partitions)
+                    .hint_text(if partitions > 0 {
+                        format!("all (0–{})", partitions - 1)
+                    } else {
+                        "all".into()
+                    })
+                    .desired_width(90.0),
+            );
             ui.label("Key");
             combo(ui, "kf", &mut self.key_format, &DISPLAY_FORMATS, 80.0);
             ui.label("Value");
             combo(ui, "vf", &mut self.value_format, &DISPLAY_FORMATS, 80.0);
             if self.start != "latest" && self.start != "timestamp" {
-                ui.checkbox(&mut self.live, "Keep following").on_hover_text("Keep waiting for new messages (stops after 30 minutes)");
+                ui.checkbox(&mut self.live, "Keep following")
+                    .on_hover_text("Keep waiting for new messages (stops after 30 minutes)");
             }
         });
         let searching = self.is_search();
         if self.start == "timestamp" || searching {
             ui.horizontal_wrapped(|ui| {
                 if self.start != "timestamp" && self.start != "latest" {
-                    ui.label(RichText::new("A search needs a date/time range:").color(widgets::warn_color(ui)));
+                    ui.label(
+                        RichText::new("A search needs a date/time range:")
+                            .color(widgets::warn_color(ui)),
+                    );
                     if ui.small_button("Use From / Until").clicked() {
                         self.start = "timestamp".into();
                     }
                 } else if self.start == "timestamp" {
                     ui.label("From");
-                    ui.add(egui::TextEdit::singleline(&mut self.from).hint_text("YYYY-MM-DD HH:MM:SS").desired_width(150.0));
+                    ui.add(
+                        egui::TextEdit::singleline(&mut self.from)
+                            .hint_text("YYYY-MM-DD HH:MM:SS")
+                            .desired_width(150.0),
+                    );
                     ui.label("Until");
-                    ui.add(egui::TextEdit::singleline(&mut self.until).hint_text(if searching { "required for a search" } else { "optional" }).desired_width(150.0));
-                    for (label, ms) in [("15 min", 15 * 60_000), ("1 h", 3_600_000), ("24 h", 86_400_000), ("7 d", 7 * 86_400_000)] {
-                        if ui.small_button(label).on_hover_text(format!("The last {label}")).clicked() {
+                    ui.add(
+                        egui::TextEdit::singleline(&mut self.until)
+                            .hint_text(if searching {
+                                "required for a search"
+                            } else {
+                                "optional"
+                            })
+                            .desired_width(150.0),
+                    );
+                    for (label, ms) in [
+                        ("15 min", 15 * 60_000),
+                        ("1 h", 3_600_000),
+                        ("24 h", 86_400_000),
+                        ("7 d", 7 * 86_400_000),
+                    ] {
+                        if ui
+                            .small_button(label)
+                            .on_hover_text(format!("The last {label}"))
+                            .clicked()
+                        {
                             self.from = widgets::fmt_input_time(now_ms() - ms);
                             self.until = widgets::fmt_input_time(now_ms() + 60_000);
                         }
@@ -292,11 +368,19 @@ impl MessagesPage {
             });
         }
         ui.horizontal(|ui| {
-            let r = ui.add(egui::TextEdit::singleline(&mut self.search).hint_text("Search key, value and headers… (Enter)").desired_width(ui.available_width() - 260.0));
+            let r = ui.add(
+                egui::TextEdit::singleline(&mut self.search)
+                    .hint_text("Search key, value and headers… (Enter)")
+                    .desired_width(ui.available_width() - 260.0),
+            );
             if r.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter)) && !running {
                 self.run(cx, topic);
             }
-            let ftext = if self.filters.is_empty() { "Filters".to_string() } else { format!("Filters ({})", self.filters.len()) };
+            let ftext = if self.filters.is_empty() {
+                "Filters".to_string()
+            } else {
+                format!("Filters ({})", self.filters.len())
+            };
             if ui.selectable_label(self.show_filters, ftext).clicked() {
                 self.show_filters = !self.show_filters;
             }
@@ -322,7 +406,14 @@ impl MessagesPage {
             }
             if !self.ranges.is_empty() && running {
                 let total: i64 = self.ranges.iter().map(|r| (r.end - r.start).max(0)).sum();
-                widgets::subtle(ui, format!("· range {} message(s) in {} partition(s)", fmt_count(total), self.ranges.len()));
+                widgets::subtle(
+                    ui,
+                    format!(
+                        "· range {} message(s) in {} partition(s)",
+                        fmt_count(total),
+                        self.ranges.len()
+                    ),
+                );
             }
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 ui.add_enabled_ui(!self.messages.is_empty(), |ui| {
@@ -333,17 +424,32 @@ impl MessagesPage {
                         self.export(cx, topic, true);
                     }
                 });
-                if ui.button(if self.newest_first { "Newest first" } else { "Oldest first" }).clicked() {
+                if ui
+                    .button(if self.newest_first {
+                        "Newest first"
+                    } else {
+                        "Oldest first"
+                    })
+                    .clicked()
+                {
                     self.newest_first = !self.newest_first;
                 }
-                ui.add(egui::TextEdit::singleline(&mut self.table_filter).hint_text("filter results").desired_width(140.0));
+                ui.add(
+                    egui::TextEdit::singleline(&mut self.table_filter)
+                        .hint_text("filter results")
+                        .desired_width(140.0),
+                );
             });
         });
         // ----- results -----
         let mut order: Vec<usize> = (0..self.messages.len()).collect();
         order.sort_by(|a, b| {
             let (x, y) = (&self.messages[*a], &self.messages[*b]);
-            let o = x.timestamp.cmp(&y.timestamp).then(x.partition.cmp(&y.partition)).then(x.offset.cmp(&y.offset));
+            let o = x
+                .timestamp
+                .cmp(&y.timestamp)
+                .then(x.partition.cmp(&y.partition))
+                .then(x.offset.cmp(&y.offset));
             if self.newest_first { o.reverse() } else { o }
         });
         let tf = self.table_filter.to_lowercase();
@@ -358,12 +464,19 @@ impl MessagesPage {
         }
         if let Some(sel) = self.selected {
             let m = self.messages[sel].clone();
-            egui::Panel::bottom("msg-detail").resizable(true).default_size(260.0).min_size(120.0).show(ui, |ui| {
-                self.detail_ui(ui, &m);
-            });
+            egui::Panel::bottom("msg-detail")
+                .resizable(true)
+                .default_size(260.0)
+                .min_size(120.0)
+                .show(ui, |ui| {
+                    self.detail_ui(ui, &m);
+                });
         }
         if self.messages.is_empty() && !running && self.status.is_empty() && self.error.is_empty() {
-            widgets::info_box(ui, "Choose where to start and press Start. Browsing never joins a consumer group, so real consumers are not affected.");
+            widgets::info_box(
+                ui,
+                "Choose where to start and press Start. Browsing never joins a consumer group, so real consumers are not affected.",
+            );
             return;
         }
         let mut clicked = None;
@@ -403,7 +516,11 @@ impl MessagesPage {
                     r.col(|ui| cell(ui, &m.key, 60));
                     r.col(|ui| cell(ui, &m.value, 300));
                     r.col(|ui| {
-                        ui.label(RichText::new(widgets::fmt_bytes(m.size as i64)).small().color(widgets::muted(ui)));
+                        ui.label(
+                            RichText::new(widgets::fmt_bytes(m.size as i64))
+                                .small()
+                                .color(widgets::muted(ui)),
+                        );
                     });
                     if r.response().clicked() {
                         clicked = Some(idx);
@@ -411,7 +528,11 @@ impl MessagesPage {
                 });
             });
         if let Some(i) = clicked {
-            self.selected = if self.selected == Some(i) { None } else { Some(i) };
+            self.selected = if self.selected == Some(i) {
+                None
+            } else {
+                Some(i)
+            };
         }
     }
 
@@ -463,10 +584,25 @@ impl MessagesPage {
 
     fn detail_ui(&mut self, ui: &mut Ui, m: &Message) {
         ui.horizontal(|ui| {
-            ui.label(RichText::new(format!("Partition {} · offset {} · {}", m.partition, m.offset, fmt_time(m.timestamp))).strong());
+            ui.label(
+                RichText::new(format!(
+                    "Partition {} · offset {} · {}",
+                    m.partition,
+                    m.offset,
+                    fmt_time(m.timestamp)
+                ))
+                .strong(),
+            );
             for (i, t) in ["Value", "Key", "Headers", "Metadata"].iter().enumerate() {
-                let label = if i == 2 { format!("Headers ({})", m.headers.len()) } else { t.to_string() };
-                if ui.selectable_label(self.detail_tab == i as u8, label).clicked() {
+                let label = if i == 2 {
+                    format!("Headers ({})", m.headers.len())
+                } else {
+                    t.to_string()
+                };
+                if ui
+                    .selectable_label(self.detail_tab == i as u8, label)
+                    .clicked()
+                {
                     self.detail_tab = i as u8;
                 }
             }
@@ -475,9 +611,15 @@ impl MessagesPage {
                     self.selected = None;
                 }
                 if ui.button("Copy as JSON").clicked() {
-                    ui.ctx().copy_text(serde_json::to_string_pretty(&message_json(m)).unwrap_or_default());
+                    ui.ctx().copy_text(
+                        serde_json::to_string_pretty(&message_json(m)).unwrap_or_default(),
+                    );
                 }
-                let d = if self.detail_tab == 1 { &m.key } else { &m.value };
+                let d = if self.detail_tab == 1 {
+                    &m.key
+                } else {
+                    &m.value
+                };
                 if ui.button("Copy").clicked() {
                     ui.ctx().copy_text(d.text.clone());
                 }
@@ -486,7 +628,11 @@ impl MessagesPage {
         ui.separator();
         match self.detail_tab {
             0 | 1 => {
-                let d = if self.detail_tab == 1 { &m.key } else { &m.value };
+                let d = if self.detail_tab == 1 {
+                    &m.key
+                } else {
+                    &m.value
+                };
                 let mut info = format!("format: {}", d.format);
                 if let Some(id) = d.schema_id {
                     info.push_str(&format!(" · schema id {id}"));
@@ -501,31 +647,53 @@ impl MessagesPage {
                 if !d.error.is_empty() {
                     ui.label(RichText::new(&d.error).color(widgets::warn_color(ui)));
                 }
-                let text = if d.null { "(null)".to_string() } else if d.format == "json" { widgets::pretty(&d.text) } else { d.text.clone() };
+                let text = if d.null {
+                    "(null)".to_string()
+                } else if d.format == "json" {
+                    widgets::pretty(&d.text)
+                } else {
+                    d.text.clone()
+                };
                 let mut s = text.as_str();
-                egui::ScrollArea::both().id_salt("detail-text").auto_shrink([false, false]).show(ui, |ui| {
-                    ui.add(egui::TextEdit::multiline(&mut s).code_editor().desired_width(f32::INFINITY));
-                });
+                egui::ScrollArea::both()
+                    .id_salt("detail-text")
+                    .auto_shrink([false, false])
+                    .show(ui, |ui| {
+                        ui.add(
+                            egui::TextEdit::multiline(&mut s)
+                                .code_editor()
+                                .desired_width(f32::INFINITY),
+                        );
+                    });
             }
             2 => {
-                egui::ScrollArea::vertical().id_salt("detail-headers").show(ui, |ui| {
-                    egui::Grid::new("hdrs").striped(true).num_columns(2).show(ui, |ui| {
-                        for (k, v) in &m.headers {
-                            ui.monospace(k);
-                            ui.add(egui::Label::new(RichText::new(v).monospace()).wrap());
-                            ui.end_row();
+                egui::ScrollArea::vertical()
+                    .id_salt("detail-headers")
+                    .show(ui, |ui| {
+                        egui::Grid::new("hdrs")
+                            .striped(true)
+                            .num_columns(2)
+                            .show(ui, |ui| {
+                                for (k, v) in &m.headers {
+                                    ui.monospace(k);
+                                    ui.add(egui::Label::new(RichText::new(v).monospace()).wrap());
+                                    ui.end_row();
+                                }
+                            });
+                        if m.headers.is_empty() {
+                            widgets::subtle(ui, "No headers");
                         }
                     });
-                    if m.headers.is_empty() {
-                        widgets::subtle(ui, "No headers");
-                    }
-                });
             }
             _ => {
                 egui::Grid::new("meta").num_columns(2).show(ui, |ui| {
                     widgets::kv(ui, "Partition", m.partition.to_string());
                     widgets::kv(ui, "Offset", m.offset.to_string());
-                    widgets::kv(ui, "Timestamp", format!("{} ({})", fmt_time(m.timestamp), m.timestamp));
+                    widgets::kv(
+                        ui,
+                        "Timestamp",
+                        format!("{} ({})", fmt_time(m.timestamp), m.timestamp),
+                    );
                     widgets::kv(ui, "Size", widgets::fmt_bytes(m.size as i64));
                     widgets::kv(ui, "Key format", m.key.format);
                     widgets::kv(ui, "Value format", m.value.format);
@@ -536,15 +704,38 @@ impl MessagesPage {
 
     fn export(&self, cx: &mut Ctx, topic: &str, json: bool) {
         let ext = if json { "json" } else { "csv" };
-        let safe: String = topic.chars().map(|c| if c.is_alphanumeric() || c == '-' || c == '_' || c == '.' { c } else { '_' }).collect();
-        let Some(path) = rfd::FileDialog::new().set_file_name(format!("{safe}.{ext}")).add_filter(ext, &[ext]).save_file() else { return };
+        let safe: String = topic
+            .chars()
+            .map(|c| {
+                if c.is_alphanumeric() || c == '-' || c == '_' || c == '.' {
+                    c
+                } else {
+                    '_'
+                }
+            })
+            .collect();
+        let Some(path) = rfd::FileDialog::new()
+            .set_file_name(format!("{safe}.{ext}"))
+            .add_filter(ext, &[ext])
+            .save_file()
+        else {
+            return;
+        };
         let res = if json {
             let arr: Vec<serde_json::Value> = self.messages.iter().map(message_json).collect();
-            serde_json::to_string_pretty(&arr).map_err(|e| e.to_string()).and_then(|s| std::fs::write(&path, s).map_err(|e| e.to_string()))
+            serde_json::to_string_pretty(&arr)
+                .map_err(|e| e.to_string())
+                .and_then(|s| std::fs::write(&path, s).map_err(|e| e.to_string()))
         } else {
             let mut s = String::from("partition,offset,timestamp,key,value,headers\n");
             for m in &self.messages {
-                let h = serde_json::to_string(&m.headers.iter().map(|(k, v)| serde_json::json!({ "key": k, "value": v })).collect::<Vec<_>>()).unwrap_or_default();
+                let h = serde_json::to_string(
+                    &m.headers
+                        .iter()
+                        .map(|(k, v)| serde_json::json!({ "key": k, "value": v }))
+                        .collect::<Vec<_>>(),
+                )
+                .unwrap_or_default();
                 s.push_str(&format!(
                     "{},{},{},{},{},{}\n",
                     m.partition,
@@ -559,14 +750,22 @@ impl MessagesPage {
             std::fs::write(&path, format!("\u{feff}{s}")).map_err(|e| e.to_string())
         };
         match res {
-            Ok(()) => cx.toast(format!("Saved {} message(s) to {}", self.messages.len(), path.display())),
+            Ok(()) => cx.toast(format!(
+                "Saved {} message(s) to {}",
+                self.messages.len(),
+                path.display()
+            )),
             Err(e) => cx.toast(format!("Export failed: {e}")),
         }
     }
 }
 
 fn csv(s: &str) -> String {
-    if s.contains([',', '"', '\n', '\r']) { format!("\"{}\"", s.replace('"', "\"\"")) } else { s.to_string() }
+    if s.contains([',', '"', '\n', '\r']) {
+        format!("\"{}\"", s.replace('"', "\"\""))
+    } else {
+        s.to_string()
+    }
 }
 
 fn decoded_json(d: &Decoded) -> serde_json::Value {

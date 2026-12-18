@@ -33,11 +33,24 @@ impl TopicsPage {
         }
         ui.horizontal(|ui| {
             widgets::heading(ui, "Topics");
-            if ui.add_enabled(!self.list.running(), egui::Button::new("Refresh")).clicked() {
+            if ui
+                .add_enabled(!self.list.running(), egui::Button::new("Refresh"))
+                .clicked()
+            {
                 self.refresh(cx);
             }
-            if ui.add_enabled(!cx.read_only(), egui::Button::new("+ Create topic")).on_disabled_hover_text("The cluster is read-only").clicked() {
-                self.create = Some(CreateForm { name: String::new(), partitions: 3, rf: -1, configs: String::new(), task: Task::default() });
+            if ui
+                .add_enabled(!cx.read_only(), egui::Button::new("+ Create topic"))
+                .on_disabled_hover_text("The cluster is read-only")
+                .clicked()
+            {
+                self.create = Some(CreateForm {
+                    name: String::new(),
+                    partitions: 3,
+                    rf: -1,
+                    configs: String::new(),
+                    task: Task::default(),
+                });
             }
             if self.list.running() {
                 ui.spinner();
@@ -45,7 +58,8 @@ impl TopicsPage {
         });
         ui.add_space(4.0);
         ui.horizontal(|ui| {
-            widgets::search_box(ui, &mut self.search, "Search topics…", 280.0).request_focus_once(ui);
+            widgets::search_box(ui, &mut self.search, "Search topics…", 280.0)
+                .request_focus_once(ui);
             ui.checkbox(&mut self.show_internal, "Show internal topics");
         });
         ui.add_space(4.0);
@@ -57,7 +71,13 @@ impl TopicsPage {
             return;
         };
         let q = self.search.to_lowercase();
-        let mut rows: Vec<&TopicSummary> = list.iter().filter(|t| (self.show_internal || !t.internal) && (q.is_empty() || t.name.to_lowercase().contains(&q))).collect();
+        let mut rows: Vec<&TopicSummary> = list
+            .iter()
+            .filter(|t| {
+                (self.show_internal || !t.internal)
+                    && (q.is_empty() || t.name.to_lowercase().contains(&q))
+            })
+            .collect();
         let (col, desc) = self.sort;
         rows.sort_by(|a, b| {
             let o = match col {
@@ -74,7 +94,14 @@ impl TopicsPage {
         let mut open = None;
         let mut produce = None;
         let ro = cx.read_only();
-        let headers = ["Name", "Partitions", "Replication", "Messages", "Size", "Under-replicated"];
+        let headers = [
+            "Name",
+            "Partitions",
+            "Replication",
+            "Messages",
+            "Size",
+            "Under-replicated",
+        ];
         TableBuilder::new(ui)
             .id_salt("topics")
             .striped(true)
@@ -86,9 +113,23 @@ impl TopicsPage {
             .header(24.0, |mut h| {
                 for (i, t) in headers.iter().enumerate() {
                     h.col(|ui| {
-                        let arrow = if self.sort.0 == i { if self.sort.1 { " ▼" } else { " ▲" } } else { "" };
-                        if ui.add(egui::Button::new(RichText::new(format!("{t}{arrow}")).strong()).frame(false)).clicked() {
-                            self.sort = if self.sort.0 == i { (i, !self.sort.1) } else { (i, i != 0) };
+                        let arrow = if self.sort.0 == i {
+                            if self.sort.1 { " ▼" } else { " ▲" }
+                        } else {
+                            ""
+                        };
+                        if ui
+                            .add(
+                                egui::Button::new(RichText::new(format!("{t}{arrow}")).strong())
+                                    .frame(false),
+                            )
+                            .clicked()
+                        {
+                            self.sort = if self.sort.0 == i {
+                                (i, !self.sort.1)
+                            } else {
+                                (i, i != 0)
+                            };
                         }
                     });
                 }
@@ -104,7 +145,8 @@ impl TopicsPage {
                         }
                         ui.add(egui::Label::new(txt).truncate().selectable(false));
                         if !t.error.is_empty() {
-                            ui.label(RichText::new("(!)").color(widgets::err_color(ui))).on_hover_text(&t.error);
+                            ui.label(RichText::new("(!)").color(widgets::err_color(ui)))
+                                .on_hover_text(&t.error);
                         }
                     });
                     r.col(|ui| {
@@ -114,14 +156,18 @@ impl TopicsPage {
                         ui.label(t.replication_factor.to_string());
                     });
                     r.col(|ui| {
-                        ui.label(fmt_count(t.messages)).on_hover_text("Approximate: end offset minus start offset");
+                        ui.label(fmt_count(t.messages))
+                            .on_hover_text("Approximate: end offset minus start offset");
                     });
                     r.col(|ui| {
                         ui.label(fmt_opt_bytes(t.size));
                     });
                     r.col(|ui| {
                         if t.under_replicated > 0 {
-                            ui.label(RichText::new(t.under_replicated.to_string()).color(widgets::warn_color(ui)));
+                            ui.label(
+                                RichText::new(t.under_replicated.to_string())
+                                    .color(widgets::warn_color(ui)),
+                            );
                         } else {
                             ui.label(RichText::new("0").color(widgets::muted(ui)));
                         }

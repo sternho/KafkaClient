@@ -44,7 +44,11 @@ fn is_zero(n: &i32) -> bool {
 impl Schema {
     /// AVRO (the registry's default), PROTOBUF or JSON.
     pub fn kind(&self) -> &str {
-        if self.schema_type.is_empty() { "AVRO" } else { &self.schema_type }
+        if self.schema_type.is_empty() {
+            "AVRO"
+        } else {
+            &self.schema_type
+        }
     }
 }
 
@@ -60,14 +64,19 @@ impl std::fmt::Display for RegError {
         if self.message.is_empty() {
             write!(f, "schema registry: HTTP {}", self.status)
         } else {
-            write!(f, "schema registry: {} (HTTP {})", self.message, self.status)
+            write!(
+                f,
+                "schema registry: {} (HTTP {})",
+                self.message, self.status
+            )
         }
     }
 }
 impl std::error::Error for RegError {}
 
 pub fn is_not_found(e: &anyhow::Error) -> bool {
-    e.downcast_ref::<RegError>().is_some_and(|r| r.status == 404)
+    e.downcast_ref::<RegError>()
+        .is_some_and(|r| r.status == 404)
 }
 
 /// Decoded wire-format data.
@@ -96,7 +105,10 @@ struct Entry<T> {
 
 impl<T: Clone> Entry<T> {
     fn new() -> Arc<Self> {
-        Arc::new(Entry { value: Mutex::new(None), ready: Condvar::new() })
+        Arc::new(Entry {
+            value: Mutex::new(None),
+            ready: Condvar::new(),
+        })
     }
 }
 
@@ -109,7 +121,9 @@ struct Cache<T> {
 
 impl<T: Clone> Cache<T> {
     fn new() -> Self {
-        Cache { map: Mutex::new(HashMap::new()) }
+        Cache {
+            map: Mutex::new(HashMap::new()),
+        }
     }
 
     /// Runs fetch once per key; concurrent callers wait for the same result.
@@ -163,20 +177,43 @@ impl Registry {
         if !(base.starts_with("http://") || base.starts_with("https://")) {
             bail!("invalid Schema Registry URL {:?}", r.url);
         }
-        let mut tls = if r.use_cluster_tls { c.tls.clone() } else { Default::default() };
+        let mut tls = if r.use_cluster_tls {
+            c.tls.clone()
+        } else {
+            Default::default()
+        };
         tls.insecure_skip_verify = tls.insecure_skip_verify || r.insecure_skip_verify;
         let agent = http_agent(&tls, resolve).map_err(|e| anyhow!("schema registry TLS: {e:#}"))?;
         let auth = if !r.token.is_empty() {
             Some(format!("Bearer {}", r.token.as_str()))
         } else if !r.username.is_empty() {
-            Some(format!("Basic {}", base64::engine::general_purpose::STANDARD.encode(format!("{}:{}", r.username, r.password.as_str()))))
+            Some(format!(
+                "Basic {}",
+                base64::engine::general_purpose::STANDARD.encode(format!(
+                    "{}:{}",
+                    r.username,
+                    r.password.as_str()
+                ))
+            ))
         } else {
             None
         };
-        Ok(Registry { base, agent, auth, by_id: Cache::new(), by_version: Cache::new(), codecs: Cache::new() })
+        Ok(Registry {
+            base,
+            agent,
+            auth,
+            by_id: Cache::new(),
+            by_version: Cache::new(),
+            codecs: Cache::new(),
+        })
     }
 
-    fn call(&self, method: &str, path: &str, body: Option<serde_json::Value>) -> Result<serde_json::Value> {
+    fn call(
+        &self,
+        method: &str,
+        path: &str,
+        body: Option<serde_json::Value>,
+    ) -> Result<serde_json::Value> {
         let url = format!("{}{path}", self.base);
         let accept = "application/vnd.schemaregistry.v1+json, application/json";
         let mut resp = match (method, body) {
@@ -195,8 +232,14 @@ impl Registry {
                 r.call()
             }
             (m, b) => {
-                let mut r = if m == "PUT" { self.agent.put(&url) } else { self.agent.post(&url) };
-                r = r.header("Accept", accept).header("Content-Type", "application/vnd.schemaregistry.v1+json");
+                let mut r = if m == "PUT" {
+                    self.agent.put(&url)
+                } else {
+                    self.agent.post(&url)
+                };
+                r = r
+                    .header("Accept", accept)
+                    .header("Content-Type", "application/vnd.schemaregistry.v1+json");
                 if let Some(a) = &self.auth {
                     r = r.header("Authorization", a);
                 }
@@ -205,19 +248,26 @@ impl Registry {
         }
         .map_err(|e| anyhow!("schema registry: {e}"))?;
         let status = resp.status().as_u16();
-        let text = resp.body_mut().with_config().limit(64 << 20).read_to_string().unwrap_or_default();
+        let text = resp
+            .body_mut()
+            .with_config()
+            .limit(64 << 20)
+            .read_to_string()
+            .unwrap_or_default();
         if status >= 300 {
             let v: serde_json::Value = serde_json::from_str(&text).unwrap_or_default();
             let mut message = v["message"].as_str().unwrap_or_default().to_string();
             if message.is_empty() && status == 401 {
-                message = "unauthorized: check the Schema Registry username/password or token".into();
+                message =
+                    "unauthorized: check the Schema Registry username/password or token".into();
             }
             return Err(RegError { status, message }.into());
         }
         if text.trim().is_empty() {
             return Ok(serde_json::Value::Null);
         }
-        serde_json::from_str(&text).map_err(|e| anyhow!("schema registry: unexpected response: {e}"))
+        serde_json::from_str(&text)
+            .map_err(|e| anyhow!("schema registry: unexpected response: {e}"))
     }
 
     pub fn schema_by_id(&self, id: u32) -> Result<Arc<Schema>> {
@@ -232,9 +282,17 @@ impl Registry {
     /// A subject version ("latest" or a number). Numeric versions are
     /// immutable and cached; "latest" is always fetched.
     pub fn subject_version(&self, subject: &str, version: &str) -> Result<Arc<Schema>> {
-        let version = if version.is_empty() { "latest" } else { version };
+        let version = if version.is_empty() {
+            "latest"
+        } else {
+            version
+        };
         let fetch = || -> Result<Arc<Schema>> {
-            let v = self.call("GET", &format!("/subjects/{}/versions/{}", enc(subject), enc(version)), None)?;
+            let v = self.call(
+                "GET",
+                &format!("/subjects/{}/versions/{}", enc(subject), enc(version)),
+                None,
+            )?;
             Ok(Arc::new(serde_json::from_value(v)?))
         };
         if version.parse::<i32>().is_err() {
@@ -245,7 +303,15 @@ impl Registry {
 
     /// Subject names; with deleted, soft-deleted subjects too.
     pub fn subjects(&self, deleted: bool) -> Result<Vec<String>> {
-        let v = self.call("GET", if deleted { "/subjects?deleted=true" } else { "/subjects" }, None)?;
+        let v = self.call(
+            "GET",
+            if deleted {
+                "/subjects?deleted=true"
+            } else {
+                "/subjects"
+            },
+            None,
+        )?;
         Ok(serde_json::from_value(v)?)
     }
 
@@ -266,7 +332,11 @@ impl Registry {
     }
 
     pub fn versions(&self, subject: &str) -> Result<Vec<i32>> {
-        Ok(serde_json::from_value(self.call("GET", &format!("/subjects/{}/versions", enc(subject)), None)?)?)
+        Ok(serde_json::from_value(self.call(
+            "GET",
+            &format!("/subjects/{}/versions", enc(subject)),
+            None,
+        )?)?)
     }
 
     /// A subject's compatibility level, and whether it is the global default.
@@ -276,12 +346,20 @@ impl Registry {
             Err(e) if is_not_found(&e) => (self.call("GET", "/config", None)?, true),
             Err(e) => return Err(e),
         };
-        let level = v["compatibilityLevel"].as_str().or(v["compatibility"].as_str()).unwrap_or_default().to_string();
+        let level = v["compatibilityLevel"]
+            .as_str()
+            .or(v["compatibility"].as_str())
+            .unwrap_or_default()
+            .to_string();
         Ok((level, global))
     }
 
     pub fn set_compatibility(&self, subject: &str, level: &str) -> Result<()> {
-        self.call("PUT", &format!("/config/{}", enc(subject)), Some(serde_json::json!({ "compatibility": level })))?;
+        self.call(
+            "PUT",
+            &format!("/config/{}", enc(subject)),
+            Some(serde_json::json!({ "compatibility": level })),
+        )?;
         Ok(())
     }
 
@@ -291,10 +369,24 @@ impl Registry {
 
     /// Tests a schema against the latest version without registering it.
     pub fn check_compatibility(&self, subject: &str, s: &Schema) -> Result<(bool, Vec<String>)> {
-        match self.call("POST", &format!("/compatibility/subjects/{}/versions/latest?verbose=true", enc(subject)), Some(Self::body(s))) {
+        match self.call(
+            "POST",
+            &format!(
+                "/compatibility/subjects/{}/versions/latest?verbose=true",
+                enc(subject)
+            ),
+            Some(Self::body(s)),
+        ) {
             Ok(v) => Ok((
                 v["is_compatible"].as_bool().unwrap_or(false),
-                v["messages"].as_array().map(|a| a.iter().filter_map(|m| m.as_str().map(String::from)).collect()).unwrap_or_default(),
+                v["messages"]
+                    .as_array()
+                    .map(|a| {
+                        a.iter()
+                            .filter_map(|m| m.as_str().map(String::from))
+                            .collect()
+                    })
+                    .unwrap_or_default(),
             )),
             Err(e) if is_not_found(&e) => Ok((true, vec!["subject has no versions yet".into()])),
             Err(e) => Err(e),
@@ -302,7 +394,11 @@ impl Registry {
     }
 
     pub fn register(&self, subject: &str, s: &Schema) -> Result<i32> {
-        let v = self.call("POST", &format!("/subjects/{}/versions", enc(subject)), Some(Self::body(s)))?;
+        let v = self.call(
+            "POST",
+            &format!("/subjects/{}/versions", enc(subject)),
+            Some(Self::body(s)),
+        )?;
         Ok(v["id"].as_i64().unwrap_or(0) as i32)
     }
 
@@ -312,12 +408,21 @@ impl Registry {
     }
 
     pub fn delete_version(&self, subject: &str, version: i32) -> Result<()> {
-        self.call("DELETE", &format!("/subjects/{}/versions/{version}", enc(subject)), None)?;
+        self.call(
+            "DELETE",
+            &format!("/subjects/{}/versions/{version}", enc(subject)),
+            None,
+        )?;
         Ok(())
     }
 
     /// Fetches all (transitive) references of a schema, keyed by reference name.
-    pub fn resolve_refs(&self, s: &Schema, into: &mut Vec<(String, Arc<Schema>)>, depth: usize) -> Result<()> {
+    pub fn resolve_refs(
+        &self,
+        s: &Schema,
+        into: &mut Vec<(String, Arc<Schema>)>,
+        depth: usize,
+    ) -> Result<()> {
         if depth > 32 {
             bail!("schema references nested too deeply");
         }
@@ -327,7 +432,9 @@ impl Registry {
             }
             let rs = self
                 .subject_version(&r.subject, &r.version.to_string())
-                .map_err(|e| anyhow!("reference {} ({} v{}): {e:#}", r.name, r.subject, r.version))?;
+                .map_err(|e| {
+                    anyhow!("reference {} ({} v{}): {e:#}", r.name, r.subject, r.version)
+                })?;
             self.resolve_refs(&rs, into, depth + 1)?;
             into.push((r.name.clone(), rs));
         }
@@ -354,18 +461,31 @@ impl Registry {
 
     /// Decodes Confluent wire-format bytes to JSON text.
     pub fn decode_wire(&self, b: &[u8]) -> Result<DecodedWire> {
-        let (id, payload) = crate::kafka::codec::split_wire(b).ok_or_else(|| anyhow!("not in Schema Registry wire format"))?;
+        let (id, payload) = crate::kafka::codec::split_wire(b)
+            .ok_or_else(|| anyhow!("not in Schema Registry wire format"))?;
         let (s, c) = self.codec_by_id(id)?;
         let (text, info) = c.decode(payload)?;
-        Ok(DecodedWire { text, schema_type: s.kind().to_string(), info })
+        Ok(DecodedWire {
+            text,
+            schema_type: s.kind().to_string(),
+            info,
+        })
     }
 
     /// Serializes JSON text with a resolved subject version.
-    pub fn encode_with(&self, subject: &str, sv: &Schema, text: &str, message: &str) -> Result<Vec<u8>> {
+    pub fn encode_with(
+        &self,
+        subject: &str,
+        sv: &Schema,
+        text: &str,
+        message: &str,
+    ) -> Result<Vec<u8>> {
         if sv.id <= 0 {
             bail!("subject {subject} version {} has no schema id", sv.version);
         }
-        let c = self.codecs.get(&format!("id:{}", sv.id), || self.compile(sv))?;
+        let c = self
+            .codecs
+            .get(&format!("id:{}", sv.id), || self.compile(sv))?;
         let payload = c.encode(text, message)?;
         let mut out = vec![0u8];
         out.extend_from_slice(&(sv.id as u32).to_be_bytes());
@@ -374,9 +494,15 @@ impl Registry {
     }
 
     /// Protobuf message names of a subject version.
-    pub fn subject_messages(&self, subject: &str, version: &str) -> Result<(Arc<Schema>, Vec<String>)> {
+    pub fn subject_messages(
+        &self,
+        subject: &str,
+        version: &str,
+    ) -> Result<(Arc<Schema>, Vec<String>)> {
         let sv = self.subject_version(subject, version)?;
-        let c = self.codecs.get(&format!("id:{}", sv.id), || self.compile(&sv))?;
+        let c = self
+            .codecs
+            .get(&format!("id:{}", sv.id), || self.compile(&sv))?;
         Ok((sv.clone(), c.messages()))
     }
 }
@@ -385,7 +511,9 @@ fn enc(s: &str) -> String {
     let mut out = String::new();
     for b in s.bytes() {
         match b {
-            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' => out.push(b as char),
+            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' => {
+                out.push(b as char)
+            }
             _ => out.push_str(&format!("%{b:02X}")),
         }
     }
@@ -399,7 +527,9 @@ fn read(pem: &str, file: &str, resolve: &dyn Fn(&str) -> String) -> Result<Optio
     if file.is_empty() {
         return Ok(None);
     }
-    std::fs::read(resolve(file)).map(Some).map_err(|e| anyhow!("read {file}: {e}"))
+    std::fs::read(resolve(file))
+        .map(Some)
+        .map_err(|e| anyhow!("read {file}: {e}"))
 }
 
 /// An HTTP agent with the registry's TLS settings (CA, client certificate,

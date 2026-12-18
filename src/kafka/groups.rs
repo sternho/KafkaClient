@@ -1,12 +1,12 @@
-//! Consumer groups: list with lag, describe, reset offsets, delete.
+﻿//! Consumer groups: list with lag, describe, reset offsets, delete.
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use anyhow::{Result, anyhow, bail};
 use bytes::Buf;
 use kafka_protocol::messages::{
-    ConsumerProtocolAssignment, DeleteGroupsRequest, DescribeGroupsRequest, FindCoordinatorRequest, GroupId,
-    MetadataResponse, OffsetCommitRequest, OffsetFetchRequest,
+    ConsumerProtocolAssignment, DeleteGroupsRequest, DescribeGroupsRequest, FindCoordinatorRequest,
+    GroupId, MetadataResponse, OffsetCommitRequest, OffsetFetchRequest,
     offset_commit_request::{OffsetCommitRequestPartition, OffsetCommitRequestTopic},
     offset_fetch_request::OffsetFetchRequestGroup,
 };
@@ -113,7 +113,11 @@ fn assignment(b: &[u8]) -> Vec<String> {
         Ok(a) => a
             .assigned_partitions
             .iter()
-            .flat_map(|t| t.partitions.iter().map(move |p| format!("{}-{p}", t.topic.0.as_str())))
+            .flat_map(|t| {
+                t.partitions
+                    .iter()
+                    .map(move |p| format!("{}-{p}", t.topic.0.as_str()))
+            })
             .collect(),
         Err(_) => vec![],
     }
@@ -123,10 +127,16 @@ impl Conn {
     /// Coordinators of several groups (batched where the broker allows it).
     fn coordinators(&self, groups: &[String]) -> Result<HashMap<String, i32>> {
         let mut out = HashMap::new();
-        let batched = self.client.with_any(|c| Ok(c.version::<FindCoordinatorRequest>(4).map(|v| v >= 4).unwrap_or(false)))?;
+        let batched = self.client.with_any(|c| {
+            Ok(c.version::<FindCoordinatorRequest>(4)
+                .map(|v| v >= 4)
+                .unwrap_or(false))
+        })?;
         if batched {
             for chunk in groups.chunks(100) {
-                let req = FindCoordinatorRequest::default().with_key_type(0).with_coordinator_keys(chunk.iter().map(|g| sname(g)).collect());
+                let req = FindCoordinatorRequest::default()
+                    .with_key_type(0)
+                    .with_coordinator_keys(chunk.iter().map(|g| sname(g)).collect());
                 let resp = self.client.send_any(&req, 4)?;
                 for c in resp.coordinators {
                     if c.error_code == 0 {
@@ -146,7 +156,8 @@ impl Conn {
     }
 
     fn describe_groups(&self, coord: i32, groups: &[String]) -> Result<HashMap<String, Described>> {
-        let req = DescribeGroupsRequest::default().with_groups(groups.iter().map(|g| GroupId(sname(g))).collect());
+        let req = DescribeGroupsRequest::default()
+            .with_groups(groups.iter().map(|g| GroupId(sname(g))).collect());
         let resp = self.client.send_broker(coord, &req, 5)?;
         let mut out = HashMap::new();
         for g in resp.groups {
@@ -155,10 +166,18 @@ impl Conn {
                 .iter()
                 .map(|m| GroupMember {
                     member_id: m.member_id.as_str().to_string(),
-                    instance_id: m.group_instance_id.as_ref().map(|s| s.as_str().to_string()).unwrap_or_default(),
+                    instance_id: m
+                        .group_instance_id
+                        .as_ref()
+                        .map(|s| s.as_str().to_string())
+                        .unwrap_or_default(),
                     client_id: m.client_id.as_str().to_string(),
                     client_host: m.client_host.as_str().to_string(),
-                    assigned: if g.protocol_type.as_str() == "consumer" { assignment(&m.member_assignment) } else { vec![] },
+                    assigned: if g.protocol_type.as_str() == "consumer" {
+                        assignment(&m.member_assignment)
+                    } else {
+                        vec![]
+                    },
                 })
                 .collect();
             out.insert(
@@ -168,7 +187,11 @@ impl Conn {
                     protocol_type: g.protocol_type.as_str().to_string(),
                     protocol: g.protocol_data.as_str().to_string(),
                     members,
-                    error: if g.error_code != 0 { kerr(g.error_code) } else { String::new() },
+                    error: if g.error_code != 0 {
+                        kerr(g.error_code)
+                    } else {
+                        String::new()
+                    },
                 },
             );
         }
@@ -176,13 +199,29 @@ impl Conn {
     }
 
     /// Committed offsets of groups on one coordinator.
-    fn fetch_offsets(&self, coord: i32, groups: &[String]) -> Result<HashMap<String, Result<BTreeMap<(String, i32), i64>, String>>> {
-        let batched = self.client.with_broker(coord, true, |c| Ok(c.version::<OffsetFetchRequest>(9).map(|v| v >= 8).unwrap_or(false)))?;
+    fn fetch_offsets(
+        &self,
+        coord: i32,
+        groups: &[String],
+    ) -> Result<HashMap<String, Result<BTreeMap<(String, i32), i64>, String>>> {
+        let batched = self.client.with_broker(coord, true, |c| {
+            Ok(c.version::<OffsetFetchRequest>(9)
+                .map(|v| v >= 8)
+                .unwrap_or(false))
+        })?;
         let mut out = HashMap::new();
         if batched {
             for chunk in groups.chunks(50) {
-                let req = OffsetFetchRequest::default()
-                    .with_groups(chunk.iter().map(|g| OffsetFetchRequestGroup::default().with_group_id(GroupId(sname(g))).with_topics(None)).collect());
+                let req = OffsetFetchRequest::default().with_groups(
+                    chunk
+                        .iter()
+                        .map(|g| {
+                            OffsetFetchRequestGroup::default()
+                                .with_group_id(GroupId(sname(g)))
+                                .with_topics(None)
+                        })
+                        .collect(),
+                );
                 let resp = self.client.send_broker(coord, &req, 9)?;
                 for g in resp.groups {
                     let name = g.group_id.0.as_str().to_string();
@@ -194,7 +233,10 @@ impl Conn {
                     for t in g.topics {
                         for p in t.partitions {
                             if p.error_code == 0 {
-                                m.insert((t.name.0.as_str().to_string(), p.partition_index), p.committed_offset);
+                                m.insert(
+                                    (t.name.0.as_str().to_string(), p.partition_index),
+                                    p.committed_offset,
+                                );
                             }
                         }
                     }
@@ -203,7 +245,9 @@ impl Conn {
             }
         } else {
             for g in groups {
-                let req = OffsetFetchRequest::default().with_group_id(GroupId(sname(g))).with_topics(None);
+                let req = OffsetFetchRequest::default()
+                    .with_group_id(GroupId(sname(g)))
+                    .with_topics(None);
                 match self.client.send_broker(coord, &req, 7) {
                     Ok(resp) if resp.error_code != 0 => {
                         out.insert(g.clone(), Err(kerr(resp.error_code)));
@@ -213,7 +257,10 @@ impl Conn {
                         for t in resp.topics {
                             for p in t.partitions {
                                 if p.error_code == 0 {
-                                    m.insert((t.name.0.as_str().to_string(), p.partition_index), p.committed_offset);
+                                    m.insert(
+                                        (t.name.0.as_str().to_string(), p.partition_index),
+                                        p.committed_offset,
+                                    );
                                 }
                             }
                         }
@@ -238,7 +285,18 @@ impl Conn {
         let names: Vec<String> = listed.iter().map(|g| g.0.clone()).collect();
         let mut out: BTreeMap<String, GroupSummary> = listed
             .iter()
-            .map(|(n, pt, st, b)| (n.clone(), GroupSummary { name: n.clone(), protocol_type: pt.clone(), state: st.clone(), coordinator: *b, ..Default::default() }))
+            .map(|(n, pt, st, b)| {
+                (
+                    n.clone(),
+                    GroupSummary {
+                        name: n.clone(),
+                        protocol_type: pt.clone(),
+                        state: st.clone(),
+                        coordinator: *b,
+                        ..Default::default()
+                    },
+                )
+            })
             .collect();
         if names.is_empty() {
             return Ok(vec![]);
@@ -288,17 +346,30 @@ impl Conn {
                 }
             }
         }
-        let topics: BTreeSet<String> = committed_all.values().flat_map(|m| m.keys().map(|k| k.0.clone())).collect();
+        let topics: BTreeSet<String> = committed_all
+            .values()
+            .flat_map(|m| m.keys().map(|k| k.0.clone()))
+            .collect();
         let ends = if topics.is_empty() {
             HashMap::new()
         } else {
             let md = self.metadata_for(&topics)?;
-            let parts: Vec<(String, i32)> = committed_all.values().flat_map(|m| m.keys().cloned()).collect::<BTreeSet<_>>().into_iter().collect();
+            let parts: Vec<(String, i32)> = committed_all
+                .values()
+                .flat_map(|m| m.keys().cloned())
+                .collect::<BTreeSet<_>>()
+                .into_iter()
+                .collect();
             self.list_offsets(&md, &parts, LATEST).unwrap_or_default()
         };
         for (g, committed) in &committed_all {
             let Some(s) = out.get_mut(g) else { continue };
-            s.topics = committed.keys().map(|k| k.0.clone()).collect::<BTreeSet<_>>().into_iter().collect();
+            s.topics = committed
+                .keys()
+                .map(|k| k.0.clone())
+                .collect::<BTreeSet<_>>()
+                .into_iter()
+                .collect();
             let mut total = 0i64;
             for (k, off) in committed {
                 if let Some(e) = ends.get(k)
@@ -321,7 +392,10 @@ impl Conn {
         if !d.error.is_empty() {
             bail!("{}", d.error);
         }
-        let committed = match self.fetch_offsets(coord, &[group.to_string()])?.remove(group) {
+        let committed = match self
+            .fetch_offsets(coord, &[group.to_string()])?
+            .remove(group)
+        {
             Some(Ok(c)) => c,
             Some(Err(e)) => bail!("{e}"),
             None => BTreeMap::new(),
@@ -345,14 +419,23 @@ impl Conn {
         } else {
             let md = self.metadata_for(&topics)?;
             let parts: Vec<(String, i32)> = keys.iter().cloned().collect();
-            (self.list_offsets(&md, &parts, EARLIEST).unwrap_or_default(), self.list_offsets(&md, &parts, LATEST).unwrap_or_default())
+            (
+                self.list_offsets(&md, &parts, EARLIEST).unwrap_or_default(),
+                self.list_offsets(&md, &parts, LATEST).unwrap_or_default(),
+            )
         };
         let mut offsets = vec![];
         let mut total = 0;
         for k in &keys {
             let c = committed.get(k).copied().unwrap_or(-1);
             let e = ends.get(k).copied().unwrap_or(-1);
-            let lag = if c >= 0 && e >= 0 { (e - c).max(0) } else if e >= 0 { e - starts.get(k).copied().unwrap_or(0) } else { 0 };
+            let lag = if c >= 0 && e >= 0 {
+                (e - c).max(0)
+            } else if e >= 0 {
+                e - starts.get(k).copied().unwrap_or(0)
+            } else {
+                0
+            };
             total += lag;
             let m = owner.get(k);
             offsets.push(GroupOffset {
@@ -390,18 +473,36 @@ impl Conn {
             self.check_writable()?;
         }
         let coord = self.client.coordinator(group)?;
-        let d = self.describe_groups(coord, &[group.to_string()])?.remove(group).ok_or_else(|| anyhow!("group {group} not found"))?;
+        let d = self
+            .describe_groups(coord, &[group.to_string()])?
+            .remove(group)
+            .ok_or_else(|| anyhow!("group {group} not found"))?;
         if !d.members.is_empty() && !r.dry_run {
-            bail!("the consumer group has active members; stop all consumers of this group before resetting offsets");
+            bail!(
+                "the consumer group has active members; stop all consumers of this group before resetting offsets"
+            );
         }
-        let committed = match self.fetch_offsets(coord, &[group.to_string()])?.remove(group) {
+        let committed = match self
+            .fetch_offsets(coord, &[group.to_string()])?
+            .remove(group)
+        {
             Some(Ok(c)) => c,
             Some(Err(e)) => bail!("{e}"),
             None => BTreeMap::new(),
         };
-        let mut topics: Vec<String> = r.topics.iter().filter(|t| !t.trim().is_empty()).cloned().collect();
+        let mut topics: Vec<String> = r
+            .topics
+            .iter()
+            .filter(|t| !t.trim().is_empty())
+            .cloned()
+            .collect();
         if topics.is_empty() {
-            topics = committed.keys().map(|k| k.0.clone()).collect::<BTreeSet<_>>().into_iter().collect();
+            topics = committed
+                .keys()
+                .map(|k| k.0.clone())
+                .collect::<BTreeSet<_>>()
+                .into_iter()
+                .collect();
         }
         if topics.is_empty() {
             bail!("the group has no committed offsets; choose a topic to reset");
@@ -414,7 +515,10 @@ impl Conn {
         for t in &md.topics {
             let Some(n) = t.name.as_ref() else { continue };
             for p in &t.partitions {
-                if topics.len() == 1 && !r.partitions.is_empty() && !r.partitions.contains(&p.partition_index) {
+                if topics.len() == 1
+                    && !r.partitions.is_empty()
+                    && !r.partitions.contains(&p.partition_index)
+                {
                     continue;
                 }
                 parts.push((n.0.as_str().to_string(), p.partition_index));
@@ -423,11 +527,20 @@ impl Conn {
         parts.sort();
         let starts = self.list_offsets(&md, &parts, EARLIEST)?;
         let ends = self.list_offsets(&md, &parts, LATEST)?;
-        let at = if r.strategy == ResetStrategy::Timestamp { Some(self.list_offsets(&md, &parts, r.timestamp)?) } else { None };
+        let at = if r.strategy == ResetStrategy::Timestamp {
+            Some(self.list_offsets(&md, &parts, r.timestamp)?)
+        } else {
+            None
+        };
         let mut rows = vec![];
         let mut commit: BTreeMap<String, Vec<OffsetCommitRequestPartition>> = BTreeMap::new();
         for k in &parts {
-            let mut row = ResetRow { topic: k.0.clone(), partition: k.1, current: committed.get(k).copied().unwrap_or(-1), ..Default::default() };
+            let mut row = ResetRow {
+                topic: k.0.clone(),
+                partition: k.1,
+                current: committed.get(k).copied().unwrap_or(-1),
+                ..Default::default()
+            };
             let (Some(&st), Some(&en)) = (starts.get(k), ends.get(k)) else {
                 row.error = "offsets unavailable".into();
                 rows.push(row);
@@ -445,7 +558,10 @@ impl Conn {
             };
             row.new = target.clamp(st, en.max(st));
             commit.entry(k.0.clone()).or_default().push(
-                OffsetCommitRequestPartition::default().with_partition_index(k.1).with_committed_offset(row.new).with_committed_leader_epoch(-1),
+                OffsetCommitRequestPartition::default()
+                    .with_partition_index(k.1)
+                    .with_committed_offset(row.new)
+                    .with_committed_leader_epoch(-1),
             );
             rows.push(row);
         }
@@ -458,7 +574,16 @@ impl Conn {
                 .with_group_id(GroupId(sname(group)))
                 .with_generation_id_or_member_epoch(-1)
                 .with_member_id(sname(""))
-                .with_topics(commit.iter().map(|(t, ps)| OffsetCommitRequestTopic::default().with_name(tname(t)).with_partitions(ps.clone())).collect());
+                .with_topics(
+                    commit
+                        .iter()
+                        .map(|(t, ps)| {
+                            OffsetCommitRequestTopic::default()
+                                .with_name(tname(t))
+                                .with_partitions(ps.clone())
+                        })
+                        .collect(),
+                );
             if (2..=4).contains(&v) {
                 req = req.with_retention_time_ms(-1);
             }
@@ -467,7 +592,9 @@ impl Conn {
         for t in resp.topics {
             for p in t.partitions {
                 if p.error_code != 0
-                    && let Some(row) = rows.iter_mut().find(|r| r.topic == t.name.0.as_str() && r.partition == p.partition_index)
+                    && let Some(row) = rows
+                        .iter_mut()
+                        .find(|r| r.topic == t.name.0.as_str() && r.partition == p.partition_index)
                 {
                     row.error = kerr(p.error_code);
                 }
@@ -486,5 +613,127 @@ impl Conn {
         }
         self.client.forget_coordinator(group);
         Ok(())
+    }
+}
+
+/// How one consumer group is doing on one topic.
+#[derive(Clone, Debug, Default)]
+pub struct TopicConsumer {
+    pub group: String,
+    pub state: String,
+    pub members: usize,
+    /// (partition, committed offset or -1, start offset, end offset)
+    pub partitions: Vec<(i32, i64, i64, i64)>,
+    /// Members assigned partitions of the topic: (client id, host, partitions).
+    pub clients: Vec<(String, String, Vec<i32>)>,
+}
+
+impl TopicConsumer {
+    /// Messages the group has consumed: committed offset minus the log
+    /// start (messages already deleted by retention are not counted).
+    pub fn consumed(&self) -> i64 {
+        self.partitions
+            .iter()
+            .filter(|p| p.1 >= 0)
+            .map(|p| (p.1 - p.2).max(0))
+            .sum()
+    }
+    pub fn lag(&self) -> i64 {
+        self.partitions
+            .iter()
+            .map(|p| {
+                if p.1 >= 0 {
+                    (p.3 - p.1).max(0)
+                } else {
+                    (p.3 - p.2).max(0)
+                }
+            })
+            .sum()
+    }
+}
+
+impl Conn {
+    /// Every consumer group with committed offsets on a topic.
+    pub fn topic_consumers(&self, topic: &str) -> Result<Vec<TopicConsumer>> {
+        let names: Vec<String> = self.list_group_names()?.into_iter().map(|g| g.0).collect();
+        if names.is_empty() {
+            return Ok(vec![]);
+        }
+        let md = self.topic_metadata(topic)?;
+        let parts: Vec<(String, i32)> = md.topics[0]
+            .partitions
+            .iter()
+            .map(|p| (topic.to_string(), p.partition_index))
+            .collect();
+        let starts = self.list_offsets(&md, &parts, EARLIEST).unwrap_or_default();
+        let ends = self.list_offsets(&md, &parts, LATEST).unwrap_or_default();
+        let coords = self.coordinators(&names)?;
+        let mut by_coord: BTreeMap<i32, Vec<String>> = BTreeMap::new();
+        for (g, c) in coords {
+            by_coord.entry(c).or_default().push(g);
+        }
+        let mut out = vec![];
+        for (coord, groups) in by_coord {
+            let Ok(committed) = self.fetch_offsets(coord, &groups) else {
+                continue;
+            };
+            let described = self.describe_groups(coord, &groups).unwrap_or_default();
+            let prefix = format!("{topic}-");
+            let users: Vec<String> = groups
+                .iter()
+                .filter(|g| {
+                    committed
+                        .get(*g)
+                        .is_some_and(|r| r.as_ref().is_ok_and(|m| m.keys().any(|k| k.0 == topic)))
+                        || described.get(*g).is_some_and(|d| {
+                            d.members
+                                .iter()
+                                .any(|m| m.assigned.iter().any(|a| a.starts_with(&prefix)))
+                        })
+                })
+                .cloned()
+                .collect();
+            let empty = BTreeMap::new();
+            for g in users {
+                let m = match committed.get(&g) {
+                    Some(Ok(m)) => m,
+                    _ => &empty,
+                };
+                let mut tc = TopicConsumer {
+                    group: g.clone(),
+                    ..Default::default()
+                };
+                if let Some(d) = described.get(&g) {
+                    tc.state = d.state.clone();
+                    tc.members = d.members.len();
+                    for mem in &d.members {
+                        let ps: Vec<i32> = mem
+                            .assigned
+                            .iter()
+                            .filter_map(|a| a.rsplit_once('-'))
+                            .filter(|(t, _)| *t == topic)
+                            .filter_map(|(_, p)| p.parse().ok())
+                            .collect();
+                        if !ps.is_empty() {
+                            tc.clients
+                                .push((mem.client_id.clone(), mem.client_host.clone(), ps));
+                        }
+                    }
+                }
+                for (t, p) in &parts {
+                    let k = (t.clone(), *p);
+                    tc.partitions.push((
+                        *p,
+                        m.get(&k).copied().unwrap_or(-1),
+                        starts.get(&k).copied().unwrap_or(0),
+                        ends.get(&k).copied().unwrap_or(0),
+                    ));
+                }
+                tc.partitions.sort();
+                out.push(tc);
+            }
+        }
+        out.sort_by(|a, b| a.group.cmp(&b.group));
+        Ok(out)
     }
 }

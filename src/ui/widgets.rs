@@ -5,13 +5,25 @@ use egui::{Color32, RichText, Ui};
 use super::task::Task;
 
 pub fn ok_color(ui: &Ui) -> Color32 {
-    if ui.visuals().dark_mode { Color32::from_rgb(110, 200, 120) } else { Color32::from_rgb(20, 130, 50) }
+    if ui.visuals().dark_mode {
+        Color32::from_rgb(110, 200, 120)
+    } else {
+        Color32::from_rgb(20, 130, 50)
+    }
 }
 pub fn warn_color(ui: &Ui) -> Color32 {
-    if ui.visuals().dark_mode { Color32::from_rgb(235, 180, 80) } else { Color32::from_rgb(170, 100, 0) }
+    if ui.visuals().dark_mode {
+        Color32::from_rgb(235, 180, 80)
+    } else {
+        Color32::from_rgb(170, 100, 0)
+    }
 }
 pub fn err_color(ui: &Ui) -> Color32 {
-    if ui.visuals().dark_mode { Color32::from_rgb(255, 120, 110) } else { Color32::from_rgb(190, 30, 30) }
+    if ui.visuals().dark_mode {
+        Color32::from_rgb(255, 120, 110)
+    } else {
+        Color32::from_rgb(190, 30, 30)
+    }
 }
 pub fn muted(ui: &Ui) -> Color32 {
     ui.visuals().weak_text_color()
@@ -77,7 +89,11 @@ pub fn fmt_bytes(n: i64) -> String {
         v /= 1024.0;
         i += 1;
     }
-    if i == 0 { format!("{n} B") } else { format!("{v:.1} {}", U[i]) }
+    if i == 0 {
+        format!("{n} B")
+    } else {
+        format!("{v:.1} {}", U[i])
+    }
 }
 
 pub fn fmt_opt_bytes(n: Option<i64>) -> String {
@@ -113,13 +129,26 @@ pub fn parse_time(s: &str) -> Option<i64> {
     {
         return Some(n);
     }
-    for f in ["%Y-%m-%d %H:%M:%S", "%Y-%m-%d %H:%M", "%Y-%m-%dT%H:%M:%S", "%Y-%m-%dT%H:%M", "%Y/%m/%d %H:%M:%S", "%Y/%m/%d %H:%M"] {
+    for f in [
+        "%Y-%m-%d %H:%M:%S",
+        "%Y-%m-%d %H:%M",
+        "%Y-%m-%dT%H:%M:%S",
+        "%Y-%m-%dT%H:%M",
+        "%Y/%m/%d %H:%M:%S",
+        "%Y/%m/%d %H:%M",
+    ] {
         if let Ok(t) = NaiveDateTime::parse_from_str(s, f) {
-            return Local.from_local_datetime(&t).earliest().map(|t| t.timestamp_millis());
+            return Local
+                .from_local_datetime(&t)
+                .earliest()
+                .map(|t| t.timestamp_millis());
         }
     }
     if let Ok(d) = chrono::NaiveDate::parse_from_str(s, "%Y-%m-%d") {
-        return Local.from_local_datetime(&d.and_hms_opt(0, 0, 0)?).earliest().map(|t| t.timestamp_millis());
+        return Local
+            .from_local_datetime(&d.and_hms_opt(0, 0, 0)?)
+            .earliest()
+            .map(|t| t.timestamp_millis());
     }
     None
 }
@@ -127,23 +156,52 @@ pub fn parse_time(s: &str) -> Option<i64> {
 /// Pretty-prints JSON text; other text is returned unchanged.
 pub fn pretty(text: &str) -> String {
     match serde_json::from_str::<serde_json::Value>(text) {
-        Ok(v) if v.is_object() || v.is_array() => serde_json::to_string_pretty(&v).unwrap_or_else(|_| text.to_string()),
+        Ok(v) if v.is_object() || v.is_array() => {
+            serde_json::to_string_pretty(&v).unwrap_or_else(|_| text.to_string())
+        }
         _ => text.to_string(),
     }
 }
 
 /// Shortens one-line text for table cells.
 pub fn ellipsis(s: &str, max: usize) -> String {
-    let one: String = s.chars().map(|c| if c == '\n' || c == '\r' || c == '\t' { ' ' } else { c }).take(max + 1).collect();
-    if one.chars().count() > max { format!("{}…", one.chars().take(max).collect::<String>()) } else { one }
+    let one: String = s
+        .chars()
+        .map(|c| {
+            if c == '\n' || c == '\r' || c == '\t' {
+                ' '
+            } else {
+                c
+            }
+        })
+        .take(max + 1)
+        .collect();
+    if one.chars().count() > max {
+        format!("{}…", one.chars().take(max).collect::<String>())
+    } else {
+        one
+    }
 }
 
 pub fn search_box(ui: &mut Ui, text: &mut String, hint: &str, width: f32) -> egui::Response {
-    ui.add(egui::TextEdit::singleline(text).hint_text(hint).desired_width(width))
+    ui.add(
+        egui::TextEdit::singleline(text)
+            .hint_text(hint)
+            .desired_width(width),
+    )
 }
 
 pub fn heading(ui: &mut Ui, text: &str) {
     ui.label(RichText::new(text).size(20.0).strong());
+}
+
+/// Small muted text that can be clicked.
+pub fn subtle_link(ui: &mut Ui, text: impl Into<String>) -> egui::Response {
+    ui.add(
+        egui::Label::new(RichText::new(text.into()).color(muted(ui)).small())
+            .sense(egui::Sense::click()),
+    )
+    .on_hover_cursor(egui::CursorIcon::PointingHand)
 }
 
 pub fn subtle(ui: &mut Ui, text: impl Into<String>) {
@@ -171,7 +229,15 @@ impl Confirm {
     }
 
     /// Shows the dialog; returns true when confirmed.
-    pub fn show(&mut self, ctx: &egui::Context, id: &str, title: &str, body: &str, word: &str, button: &str) -> bool {
+    pub fn show(
+        &mut self,
+        ctx: &egui::Context,
+        id: &str,
+        title: &str,
+        body: &str,
+        word: &str,
+        button: &str,
+    ) -> bool {
         if !self.open {
             return false;
         }
@@ -184,14 +250,18 @@ impl Confirm {
             ui.add_space(6.0);
             if !word.is_empty() {
                 ui.label(format!("Type {word:?} to confirm:"));
-                let r = ui.add(egui::TextEdit::singleline(&mut self.typed).desired_width(f32::INFINITY));
+                let r = ui
+                    .add(egui::TextEdit::singleline(&mut self.typed).desired_width(f32::INFINITY));
                 r.request_focus();
             }
             ui.add_space(8.0);
             ui.horizontal(|ui| {
                 let ok = word.is_empty() || self.typed.trim() == word;
-                let b = egui::Button::new(RichText::new(button).color(Color32::WHITE)).fill(err_color(ui));
-                if ui.add_enabled(ok, b).clicked() || (ok && ui.input(|i| i.key_pressed(egui::Key::Enter))) {
+                let b = egui::Button::new(RichText::new(button).color(Color32::WHITE))
+                    .fill(err_color(ui));
+                if ui.add_enabled(ok, b).clicked()
+                    || (ok && ui.input(|i| i.key_pressed(egui::Key::Enter)))
+                {
                     confirmed = true;
                     self.open = false;
                 }
@@ -208,31 +278,54 @@ impl Confirm {
 }
 
 /// A combo box over string options.
-pub fn combo(ui: &mut Ui, id: impl std::hash::Hash + std::fmt::Debug, value: &mut String, options: &[&str], width: f32) -> bool {
+pub fn combo(
+    ui: &mut Ui,
+    id: impl std::hash::Hash + std::fmt::Debug,
+    value: &mut String,
+    options: &[&str],
+    width: f32,
+) -> bool {
     let mut changed = false;
-    egui::ComboBox::from_id_salt(id).selected_text(value.as_str()).width(width).show_ui(ui, |ui| {
-        for o in options {
-            if ui.selectable_label(value == o, *o).clicked() {
-                *value = o.to_string();
-                changed = true;
+    egui::ComboBox::from_id_salt(id)
+        .selected_text(value.as_str())
+        .width(width)
+        .show_ui(ui, |ui| {
+            for o in options {
+                if ui.selectable_label(value == o, *o).clicked() {
+                    *value = o.to_string();
+                    changed = true;
+                }
             }
-        }
-    });
+        });
     changed
 }
 
 /// A combo box over (value, label) options.
-pub fn combo_labeled(ui: &mut Ui, id: impl std::hash::Hash + std::fmt::Debug, value: &mut String, options: &[(&str, &str)], width: f32) -> bool {
+pub fn combo_labeled(
+    ui: &mut Ui,
+    id: impl std::hash::Hash + std::fmt::Debug,
+    value: &mut String,
+    options: &[(&str, &str)],
+    width: f32,
+) -> bool {
     let mut changed = false;
-    let label = options.iter().find(|(v, _)| v == value).map(|(_, l)| *l).unwrap_or(value.as_str()).to_string();
-    egui::ComboBox::from_id_salt(id).selected_text(label).width(width).show_ui(ui, |ui| {
-        for (v, l) in options {
-            if ui.selectable_label(value == v, *l).clicked() {
-                *value = v.to_string();
-                changed = true;
+    let label = options
+        .iter()
+        .find(|(v, _)| v == value)
+        .map(|(_, l)| *l)
+        .unwrap_or(value.as_str())
+        .to_string();
+    egui::ComboBox::from_id_salt(id)
+        .selected_text(label)
+        .width(width)
+        .show_ui(ui, |ui| {
+            for (v, l) in options {
+                if ui.selectable_label(value == v, *l).clicked() {
+                    *value = v.to_string();
+                    changed = true;
+                }
             }
-        }
-    });
+        });
     changed
 }
 
@@ -245,7 +338,11 @@ pub fn color_dot(ui: &mut Ui, color: Option<Color32>, size: f32) -> egui::Respon
             ui.painter().circle_filled(rect.center(), r, c);
         }
         None => {
-            ui.painter().circle_stroke(rect.center(), r - 0.5, ui.visuals().widgets.inactive.fg_stroke);
+            ui.painter().circle_stroke(
+                rect.center(),
+                r - 0.5,
+                ui.visuals().widgets.inactive.fg_stroke,
+            );
         }
     }
     resp
@@ -258,7 +355,10 @@ pub fn primary_button(ui: &mut Ui, text: &str) -> egui::Response {
 
 pub fn danger_button(ui: &mut Ui, text: &str) -> egui::Response {
     let c = err_color(ui);
-    ui.add(egui::Button::new(RichText::new(text).color(c)).stroke(egui::Stroke::new(1.0, c.gamma_multiply(0.7))))
+    ui.add(
+        egui::Button::new(RichText::new(text).color(c))
+            .stroke(egui::Stroke::new(1.0, c.gamma_multiply(0.7))),
+    )
 }
 
 #[cfg(test)]

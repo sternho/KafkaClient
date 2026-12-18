@@ -19,7 +19,14 @@ pub struct AclsPage {
 
 impl Default for AclsPage {
     fn default() -> Self {
-        AclsPage { list: Task::default(), search: String::new(), adding: None, op: Task::default(), confirm: Default::default(), pending_delete: None }
+        AclsPage {
+            list: Task::default(),
+            search: String::new(),
+            adding: None,
+            op: Task::default(),
+            confirm: Default::default(),
+            pending_delete: None,
+        }
     }
 }
 
@@ -49,7 +56,11 @@ impl AclsPage {
             if ui.button("Refresh").clicked() {
                 self.refresh(cx);
             }
-            if ui.add_enabled(!cx.read_only(), egui::Button::new("+ Add ACL")).on_disabled_hover_text("The cluster is read-only").clicked() {
+            if ui
+                .add_enabled(!cx.read_only(), egui::Button::new("+ Add ACL"))
+                .on_disabled_hover_text("The cluster is read-only")
+                .clicked()
+            {
                 self.adding = Some(Acl {
                     resource_type: "TOPIC".into(),
                     pattern_type: "LITERAL".into(),
@@ -67,32 +78,73 @@ impl AclsPage {
             let mut keep = true;
             egui::Frame::group(ui.style()).show(ui, |ui| {
                 ui.label(RichText::new("New ACL").strong());
-                egui::Grid::new("acl-form").num_columns(2).spacing([12.0, 6.0]).show(ui, |ui| {
-                    ui.label("Principal");
-                    ui.add(egui::TextEdit::singleline(&mut a.principal).hint_text("User:alice").desired_width(260.0));
-                    ui.end_row();
-                    ui.label("Resource");
-                    ui.horizontal(|ui| {
-                        combo(ui, "acl-rt", &mut a.resource_type, &names(&acl::RESOURCE_TYPES), 150.0);
-                        combo(ui, "acl-pt", &mut a.pattern_type, &names(&acl::PATTERN_TYPES), 100.0);
-                        ui.add(egui::TextEdit::singleline(&mut a.resource_name).hint_text("name (kafka-cluster for CLUSTER)").desired_width(220.0));
+                egui::Grid::new("acl-form")
+                    .num_columns(2)
+                    .spacing([12.0, 6.0])
+                    .show(ui, |ui| {
+                        ui.label("Principal");
+                        ui.add(
+                            egui::TextEdit::singleline(&mut a.principal)
+                                .hint_text("User:alice")
+                                .desired_width(260.0),
+                        );
+                        ui.end_row();
+                        ui.label("Resource");
+                        ui.horizontal(|ui| {
+                            combo(
+                                ui,
+                                "acl-rt",
+                                &mut a.resource_type,
+                                &names(&acl::RESOURCE_TYPES),
+                                150.0,
+                            );
+                            combo(
+                                ui,
+                                "acl-pt",
+                                &mut a.pattern_type,
+                                &names(&acl::PATTERN_TYPES),
+                                100.0,
+                            );
+                            ui.add(
+                                egui::TextEdit::singleline(&mut a.resource_name)
+                                    .hint_text("name (kafka-cluster for CLUSTER)")
+                                    .desired_width(220.0),
+                            );
+                        });
+                        ui.end_row();
+                        ui.label("Operation");
+                        combo(
+                            ui,
+                            "acl-op",
+                            &mut a.operation,
+                            &names(&acl::OPERATIONS),
+                            170.0,
+                        );
+                        ui.end_row();
+                        ui.label("Permission");
+                        combo(
+                            ui,
+                            "acl-perm",
+                            &mut a.permission,
+                            &names(&acl::PERMISSIONS),
+                            100.0,
+                        );
+                        ui.end_row();
+                        ui.label("Host");
+                        ui.add(
+                            egui::TextEdit::singleline(&mut a.host)
+                                .hint_text("* for any host")
+                                .desired_width(160.0),
+                        );
+                        ui.end_row();
                     });
-                    ui.end_row();
-                    ui.label("Operation");
-                    combo(ui, "acl-op", &mut a.operation, &names(&acl::OPERATIONS), 170.0);
-                    ui.end_row();
-                    ui.label("Permission");
-                    combo(ui, "acl-perm", &mut a.permission, &names(&acl::PERMISSIONS), 100.0);
-                    ui.end_row();
-                    ui.label("Host");
-                    ui.add(egui::TextEdit::singleline(&mut a.host).hint_text("* for any host").desired_width(160.0));
-                    ui.end_row();
-                });
                 ui.horizontal(|ui| {
                     if widgets::primary_button(ui, "Create").clicked() && !self.op.running() {
                         let conn = cx.conn.clone();
                         let a = a.clone();
-                        self.op = Task::spawn(&cx.egui, move || conn.create_acl(&a).map(|_| "ACL created".to_string()));
+                        self.op = Task::spawn(&cx.egui, move || {
+                            conn.create_acl(&a).map(|_| "ACL created".to_string())
+                        });
                     }
                     if ui.button("Cancel").clicked() {
                         keep = false;
@@ -106,11 +158,26 @@ impl AclsPage {
                 self.adding = Some(a);
             }
         }
-        let Some(list) = widgets::task_status(ui, &self.list) else { return };
+        let Some(list) = widgets::task_status(ui, &self.list) else {
+            return;
+        };
         let q = self.search.to_lowercase();
         let rows: Vec<&Acl> = list
             .iter()
-            .filter(|a| q.is_empty() || format!("{} {} {} {} {} {}", a.principal, a.resource_type, a.resource_name, a.operation, a.permission, a.host).to_lowercase().contains(&q))
+            .filter(|a| {
+                q.is_empty()
+                    || format!(
+                        "{} {} {} {} {} {}",
+                        a.principal,
+                        a.resource_type,
+                        a.resource_name,
+                        a.operation,
+                        a.permission,
+                        a.host
+                    )
+                    .to_lowercase()
+                    .contains(&q)
+            })
             .collect();
         widgets::subtle(ui, format!("{} ACL(s)", rows.len()));
         let mut delete = None;
@@ -128,7 +195,16 @@ impl AclsPage {
             .column(Column::initial(80.0))
             .column(Column::remainder())
             .header(22.0, |mut h| {
-                for t in ["Principal", "Resource type", "Resource", "Pattern", "Operation", "Permission", "Host", ""] {
+                for t in [
+                    "Principal",
+                    "Resource type",
+                    "Resource",
+                    "Pattern",
+                    "Operation",
+                    "Permission",
+                    "Host",
+                    "",
+                ] {
                     h.col(|ui| {
                         ui.strong(t);
                     });
@@ -153,14 +229,21 @@ impl AclsPage {
                         ui.label(&a.operation);
                     });
                     r.col(|ui| {
-                        let c = if a.permission == "DENY" { widgets::err_color(ui) } else { widgets::ok_color(ui) };
+                        let c = if a.permission == "DENY" {
+                            widgets::err_color(ui)
+                        } else {
+                            widgets::ok_color(ui)
+                        };
                         ui.label(RichText::new(&a.permission).color(c));
                     });
                     r.col(|ui| {
                         ui.monospace(&a.host);
                     });
                     r.col(|ui| {
-                        if ui.add_enabled(!ro, egui::Button::new("Delete").small()).clicked() {
+                        if ui
+                            .add_enabled(!ro, egui::Button::new("Delete").small())
+                            .clicked()
+                        {
                             delete = Some(a.clone());
                         }
                     });
@@ -171,11 +254,29 @@ impl AclsPage {
             self.confirm.ask();
         }
         if let Some(a) = &self.pending_delete {
-            let body = format!("Delete this ACL?\n\n{} {} {} on {} {} ({}) from host {}", a.permission, a.principal, a.operation, a.resource_type, a.resource_name, a.pattern_type, a.host);
-            if self.confirm.show(&cx.egui, "acl-delete", "Delete ACL", &body, "delete", "Delete ACL") {
+            let body = format!(
+                "Delete this ACL?\n\n{} {} {} on {} {} ({}) from host {}",
+                a.permission,
+                a.principal,
+                a.operation,
+                a.resource_type,
+                a.resource_name,
+                a.pattern_type,
+                a.host
+            );
+            if self.confirm.show(
+                &cx.egui,
+                "acl-delete",
+                "Delete ACL",
+                &body,
+                "delete",
+                "Delete ACL",
+            ) {
                 let conn = cx.conn.clone();
                 let a = a.clone();
-                self.op = Task::spawn(&cx.egui, move || conn.delete_acl(&a).map(|n| format!("Deleted {n} ACL(s)")));
+                self.op = Task::spawn(&cx.egui, move || {
+                    conn.delete_acl(&a).map(|n| format!("Deleted {n} ACL(s)"))
+                });
             }
         }
     }

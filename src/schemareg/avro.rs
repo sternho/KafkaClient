@@ -17,10 +17,14 @@ pub struct AvroCodec {
 pub fn compile(s: &Schema, refs: &[(String, Arc<Schema>)]) -> Result<AvroCodec> {
     if refs.is_empty() {
         let schema = AvroSchema::parse_str(&s.schema).map_err(|e| anyhow!("avro schema: {e}"))?;
-        return Ok(AvroCodec { schema, refs: vec![] });
+        return Ok(AvroCodec {
+            schema,
+            refs: vec![],
+        });
     }
     let texts: Vec<&str> = refs.iter().map(|(_, r)| r.schema.as_str()).collect();
-    let (schema, refs) = AvroSchema::parse_str_with_list(&s.schema, texts).map_err(|e| anyhow!("avro schema: {e}"))?;
+    let (schema, refs) = AvroSchema::parse_str_with_list(&s.schema, texts)
+        .map_err(|e| anyhow!("avro schema: {e}"))?;
     Ok(AvroCodec { schema, refs })
 }
 
@@ -45,15 +49,21 @@ impl Codec for AvroCodec {
     fn decode(&self, payload: &[u8]) -> Result<(String, String)> {
         let mut r = payload;
         let refs: Vec<&AvroSchema> = self.refs.iter().collect();
-        let v = apache_avro::from_avro_datum_schemata(&self.schema, refs, &mut r, None).map_err(|e| anyhow!("avro: {e}"))?;
-        let j: serde_json::Value = v.try_into().map_err(|e: apache_avro::Error| anyhow!("avro: {e}"))?;
+        let v = apache_avro::from_avro_datum_schemata(&self.schema, refs, &mut r, None)
+            .map_err(|e| anyhow!("avro: {e}"))?;
+        let j: serde_json::Value = v
+            .try_into()
+            .map_err(|e: apache_avro::Error| anyhow!("avro: {e}"))?;
         Ok((j.to_string(), String::new()))
     }
 
     fn encode(&self, text: &str, _: &str) -> Result<Vec<u8>> {
-        let j: serde_json::Value = serde_json::from_str(text).map_err(|e| anyhow!("not valid JSON: {e}"))?;
+        let j: serde_json::Value =
+            serde_json::from_str(text).map_err(|e| anyhow!("not valid JSON: {e}"))?;
         let refs: Vec<&AvroSchema> = self.refs.iter().collect();
-        let v = json_to_avro(j).resolve_schemata(&self.schema, refs.clone()).map_err(|e| anyhow!("JSON does not match the Avro schema: {e}"))?;
+        let v = json_to_avro(j)
+            .resolve_schemata(&self.schema, refs.clone())
+            .map_err(|e| anyhow!("JSON does not match the Avro schema: {e}"))?;
         apache_avro::to_avro_datum_schemata(&self.schema, refs, v).map_err(|e| anyhow!("avro: {e}"))
     }
 }
@@ -70,7 +80,9 @@ mod tests {
             ..Default::default()
         };
         let c = compile(&main, &[("x.Address".into(), Arc::new(addr))]).unwrap();
-        let b = c.encode(r#"{"id":7,"nick":"bo","addr":{"city":"HK"}}"#, "").unwrap();
+        let b = c
+            .encode(r#"{"id":7,"nick":"bo","addr":{"city":"HK"}}"#, "")
+            .unwrap();
         let (j, _) = c.decode(&b).unwrap();
         let v: serde_json::Value = serde_json::from_str(&j).unwrap();
         assert_eq!(v["id"], 7);

@@ -45,12 +45,24 @@ pub fn tname(s: &str) -> TopicName {
 }
 
 /// Builds the connection settings for a profile.
-pub fn settings_for(c: &Cluster, client_id: &str, resolve: &dyn Fn(&str) -> String) -> Result<Settings> {
+pub fn settings_for(
+    c: &Cluster,
+    client_id: &str,
+    resolve: &dyn Fn(&str) -> String,
+) -> Result<Settings> {
     if client_id.is_empty() {
         bail!("client id is required");
     }
-    let tls = if c.uses_tls() { Some(super::tls::client_config(&c.tls, resolve)?) } else { None };
-    let sasl = if c.uses_sasl() { Some(super::sasl::mechanism(&c.sasl)?) } else { None };
+    let tls = if c.uses_tls() {
+        Some(super::tls::client_config(&c.tls, resolve)?)
+    } else {
+        None
+    };
+    let sasl = if c.uses_sasl() {
+        Some(super::sasl::mechanism(&c.sasl)?)
+    } else {
+        None
+    };
     Ok(Settings {
         client_id: client_id.to_string(),
         tls,
@@ -62,14 +74,21 @@ pub fn settings_for(c: &Cluster, client_id: &str, resolve: &dyn Fn(&str) -> Stri
 
 impl Client {
     pub fn new(seeds: Vec<String>, settings: Settings) -> Client {
-        Client { settings, seeds, meta: Mutex::new(Meta::default()), pool: Mutex::new(HashMap::new()) }
+        Client {
+            settings,
+            seeds,
+            meta: Mutex::new(Meta::default()),
+            pool: Mutex::new(HashMap::new()),
+        }
     }
 
     fn slot(&self, addr: &str) -> Slot {
         let mut pool = self.pool.lock().unwrap();
         // Drop idle connections that nobody is using.
         pool.retain(|_, s| match s.try_lock() {
-            Ok(g) => g.as_ref().is_none_or(|c| c.last_used.elapsed() < MAX_IDLE * 2),
+            Ok(g) => g
+                .as_ref()
+                .is_none_or(|c| c.last_used.elapsed() < MAX_IDLE * 2),
             Err(_) => true,
         });
         pool.entry(addr.to_string()).or_default().clone()
@@ -78,7 +97,12 @@ impl Client {
     /// Runs f on a pooled connection to addr, connecting if needed. With
     /// retry, a request that failed on a stale connection is sent once more
     /// on a new one.
-    pub fn with_addr<T>(&self, addr: &str, retry: bool, mut f: impl FnMut(&mut BrokerConn) -> Result<T>) -> Result<T> {
+    pub fn with_addr<T>(
+        &self,
+        addr: &str,
+        retry: bool,
+        mut f: impl FnMut(&mut BrokerConn) -> Result<T>,
+    ) -> Result<T> {
         let slot = self.slot(addr);
         let mut g = slot.lock().unwrap();
         let mut attempts = if retry { 2 } else { 1 };
@@ -138,7 +162,10 @@ impl Client {
             let pool = self.pool.lock().unwrap();
             addrs
                 .iter()
-                .filter(|a| pool.get(*a).is_some_and(|s| s.try_lock().map(|g| g.is_some()).unwrap_or(true)))
+                .filter(|a| {
+                    pool.get(*a)
+                        .is_some_and(|s| s.try_lock().map(|g| g.is_some()).unwrap_or(true))
+                })
                 .cloned()
                 .collect()
         };
@@ -169,10 +196,21 @@ impl Client {
             return Ok(a.clone());
         }
         self.metadata(Some(&[]))?;
-        self.meta.lock().unwrap().brokers.get(&id).cloned().ok_or_else(|| anyhow!("broker {id} is not in the cluster metadata"))
+        self.meta
+            .lock()
+            .unwrap()
+            .brokers
+            .get(&id)
+            .cloned()
+            .ok_or_else(|| anyhow!("broker {id} is not in the cluster metadata"))
     }
 
-    pub fn with_broker<T>(&self, id: i32, retry: bool, f: impl FnMut(&mut BrokerConn) -> Result<T>) -> Result<T> {
+    pub fn with_broker<T>(
+        &self,
+        id: i32,
+        retry: bool,
+        f: impl FnMut(&mut BrokerConn) -> Result<T>,
+    ) -> Result<T> {
         let addr = self.broker_addr(id)?;
         self.with_addr(&addr, retry, f)
     }
@@ -192,7 +230,9 @@ impl Client {
             let v = c.version::<MetadataRequest>(12)?;
             let req = MetadataRequest::default()
                 .with_topics(topics.map(|ts| {
-                    ts.iter().map(|t| MetadataRequestTopic::default().with_name(Some(tname(t)))).collect()
+                    ts.iter()
+                        .map(|t| MetadataRequestTopic::default().with_name(Some(tname(t))))
+                        .collect()
                 }))
                 .with_allow_auto_topic_creation(v < 4);
             c.send_version(&req, v)
@@ -224,7 +264,9 @@ impl Client {
         }
         let resp = self.with_any(|c| {
             let v = c.version::<FindCoordinatorRequest>(3)?; // v4+ batches keys differently
-            let req = FindCoordinatorRequest::default().with_key(sname(group)).with_key_type(0);
+            let req = FindCoordinatorRequest::default()
+                .with_key(sname(group))
+                .with_key_type(0);
             c.send_version(&req, v)
         })?;
         if resp.error_code != 0 {
@@ -232,7 +274,9 @@ impl Client {
         }
         let id = resp.node_id.0;
         let mut meta = self.meta.lock().unwrap();
-        meta.brokers.entry(id).or_insert_with(|| format_addr(resp.host.as_str(), resp.port));
+        meta.brokers
+            .entry(id)
+            .or_insert_with(|| format_addr(resp.host.as_str(), resp.port));
         meta.coordinators.insert(group.to_string(), id);
         Ok(id)
     }
@@ -249,7 +293,11 @@ impl Client {
 }
 
 pub fn format_addr(host: &str, port: i32) -> String {
-    if host.contains(':') { format!("[{host}]:{port}") } else { format!("{host}:{port}") }
+    if host.contains(':') {
+        format!("[{host}]:{port}")
+    } else {
+        format!("{host}:{port}")
+    }
 }
 
 /// True for errors that mean "could not talk to this broker" (so another
@@ -263,4 +311,3 @@ pub fn is_connect_error(e: &anyhow::Error) -> bool {
         || s.contains("TLS")
         || s.contains("os error")
 }
-

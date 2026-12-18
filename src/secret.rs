@@ -16,7 +16,10 @@ pub fn encrypt(plain: &str) -> Result<String> {
     }
     #[cfg(windows)]
     {
-        Ok(format!("{DPAPI_PREFIX}{}", B64.encode(win::protect(plain.as_bytes())?)))
+        Ok(format!(
+            "{DPAPI_PREFIX}{}",
+            B64.encode(win::protect(plain.as_bytes())?)
+        ))
     }
     #[cfg(not(windows))]
     {
@@ -34,7 +37,9 @@ pub fn decrypt(s: &str) -> Result<String> {
     let Some(rest) = s.strip_prefix(DPAPI_PREFIX) else {
         bail!("unknown secret encoding");
     };
-    let raw = B64.decode(rest.trim()).map_err(|_| anyhow!("corrupt secret"))?;
+    let raw = B64
+        .decode(rest.trim())
+        .map_err(|_| anyhow!("corrupt secret"))?;
     if raw.is_empty() {
         bail!("corrupt secret");
     }
@@ -67,25 +72,56 @@ mod win {
 
     pub fn protect(data: &[u8]) -> Result<Vec<u8>> {
         let mut input = data.to_vec();
-        let inb = CRYPT_INTEGER_BLOB { cbData: input.len() as u32, pbData: input.as_mut_ptr() };
-        let mut out = CRYPT_INTEGER_BLOB { cbData: 0, pbData: std::ptr::null_mut() };
+        let inb = CRYPT_INTEGER_BLOB {
+            cbData: input.len() as u32,
+            pbData: input.as_mut_ptr(),
+        };
+        let mut out = CRYPT_INTEGER_BLOB {
+            cbData: 0,
+            pbData: std::ptr::null_mut(),
+        };
         // SAFETY: valid input blob; out is filled by the API.
         let ok = unsafe {
-            CryptProtectData(&inb, std::ptr::null(), std::ptr::null(), std::ptr::null(), std::ptr::null(), CRYPTPROTECT_UI_FORBIDDEN, &mut out)
+            CryptProtectData(
+                &inb,
+                std::ptr::null(),
+                std::ptr::null(),
+                std::ptr::null(),
+                std::ptr::null(),
+                CRYPTPROTECT_UI_FORBIDDEN,
+                &mut out,
+            )
         };
         if ok == 0 {
-            bail!("DPAPI encryption failed: {}", std::io::Error::last_os_error());
+            bail!(
+                "DPAPI encryption failed: {}",
+                std::io::Error::last_os_error()
+            );
         }
         Ok(take(out))
     }
 
     pub fn unprotect(data: &[u8]) -> Result<Vec<u8>> {
         let mut input = data.to_vec();
-        let inb = CRYPT_INTEGER_BLOB { cbData: input.len() as u32, pbData: input.as_mut_ptr() };
-        let mut out = CRYPT_INTEGER_BLOB { cbData: 0, pbData: std::ptr::null_mut() };
+        let inb = CRYPT_INTEGER_BLOB {
+            cbData: input.len() as u32,
+            pbData: input.as_mut_ptr(),
+        };
+        let mut out = CRYPT_INTEGER_BLOB {
+            cbData: 0,
+            pbData: std::ptr::null_mut(),
+        };
         // SAFETY: valid input blob; out is filled by the API.
         let ok = unsafe {
-            CryptUnprotectData(&inb, std::ptr::null_mut(), std::ptr::null(), std::ptr::null(), std::ptr::null(), CRYPTPROTECT_UI_FORBIDDEN, &mut out)
+            CryptUnprotectData(
+                &inb,
+                std::ptr::null_mut(),
+                std::ptr::null(),
+                std::ptr::null(),
+                std::ptr::null(),
+                CRYPTPROTECT_UI_FORBIDDEN,
+                &mut out,
+            )
         };
         if ok == 0 {
             bail!("encrypted by another Windows user or machine");

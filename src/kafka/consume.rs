@@ -101,7 +101,9 @@ impl ConsumeReq {
             bail!("the Until time must be after the From time");
         }
         if self.live {
-            bail!("a search over a date/time range cannot be live; use \"New messages only\" to filter live messages");
+            bail!(
+                "a search over a date/time range cannot be live; use \"New messages only\" to filter live messages"
+            );
         }
         Ok(())
     }
@@ -131,9 +133,18 @@ pub struct PartitionRange {
 pub enum Event {
     Meta(Vec<PartitionRange>),
     Message(Box<Message>),
-    Progress { scanned: u64, matched: u64, elapsed_ms: u128 },
+    Progress {
+        scanned: u64,
+        matched: u64,
+        elapsed_ms: u128,
+    },
     /// reason: end, limit, maxScan, timeout, stopped
-    Done { reason: String, scanned: u64, matched: u64, elapsed_ms: u128 },
+    Done {
+        reason: String,
+        scanned: u64,
+        matched: u64,
+        elapsed_ms: u128,
+    },
     Error(String),
 }
 
@@ -163,12 +174,25 @@ struct PartState {
 }
 
 impl Conn {
-    fn plan_ranges(&self, topic: &str, r: &ConsumeReq, m: &filter::Matcher) -> Result<(Vec<PartitionRange>, HashMap<i32, i32>)> {
+    fn plan_ranges(
+        &self,
+        topic: &str,
+        r: &ConsumeReq,
+        m: &filter::Matcher,
+    ) -> Result<(Vec<PartitionRange>, HashMap<i32, i32>)> {
         let md = self.topic_metadata(topic)?;
         let t = &md.topics[0];
         let n = t.partitions.len();
-        let leaders: HashMap<i32, i32> = t.partitions.iter().map(|p| (p.partition_index, p.leader_id.0)).collect();
-        let mut parts: Vec<i32> = if r.partitions.is_empty() { (0..n as i32).collect() } else { r.partitions.clone() };
+        let leaders: HashMap<i32, i32> = t
+            .partitions
+            .iter()
+            .map(|p| (p.partition_index, p.leader_id.0))
+            .collect();
+        let mut parts: Vec<i32> = if r.partitions.is_empty() {
+            (0..n as i32).collect()
+        } else {
+            r.partitions.clone()
+        };
         if r.key_partition_hint
             && let Some(k) = m.exact_key()
         {
@@ -182,7 +206,11 @@ impl Conn {
         let tp: Vec<(String, i32)> = parts.iter().map(|p| (topic.to_string(), *p)).collect();
         let starts = self.list_offsets(&md, &tp, EARLIEST)?;
         let ends = self.list_offsets(&md, &tp, LATEST)?;
-        let at = if r.start == Start::Timestamp { Some(self.list_offsets(&md, &tp, r.timestamp)?) } else { None };
+        let at = if r.start == Start::Timestamp {
+            Some(self.list_offsets(&md, &tp, r.timestamp)?)
+        } else {
+            None
+        };
         let mut out = vec![];
         for p in parts {
             let k = (topic.to_string(), p);
@@ -199,7 +227,11 @@ impl Conn {
                     _ => end, // nothing at or after the time
                 },
             };
-            out.push(PartitionRange { partition: p, start, end });
+            out.push(PartitionRange {
+                partition: p,
+                start,
+                end,
+            });
         }
         out.sort_by_key(|p| p.partition);
         Ok((out, leaders))
@@ -207,13 +239,25 @@ impl Conn {
 
     /// Reads messages and calls emit for every event, until the scan
     /// completes, a limit is reached, or `stop` is set.
-    pub fn consume(self: &Arc<Self>, topic: &str, mut r: ConsumeReq, stop: &AtomicBool, emit: &mut dyn FnMut(Event)) {
+    pub fn consume(
+        self: &Arc<Self>,
+        topic: &str,
+        mut r: ConsumeReq,
+        stop: &AtomicBool,
+        emit: &mut dyn FnMut(Event),
+    ) {
         if let Err(e) = self.consume_inner(topic, &mut r, stop, emit) {
             emit(Event::Error(format!("{e:#}")));
         }
     }
 
-    fn consume_inner(self: &Arc<Self>, topic: &str, r: &mut ConsumeReq, stop: &AtomicBool, emit: &mut dyn FnMut(Event)) -> Result<()> {
+    fn consume_inner(
+        self: &Arc<Self>,
+        topic: &str,
+        r: &mut ConsumeReq,
+        stop: &AtomicBool,
+        emit: &mut dyn FnMut(Event),
+    ) -> Result<()> {
         let began = Instant::now();
         if r.limit == 0 {
             r.limit = 100;
@@ -235,10 +279,22 @@ impl Conn {
         let mut state: BTreeMap<i32, PartState> = BTreeMap::new();
         for pr in &ranges {
             let done = !r.live && pr.start >= pr.end;
-            state.insert(pr.partition, PartState { next: pr.start, end: if r.live { None } else { Some(pr.end) }, done });
+            state.insert(
+                pr.partition,
+                PartState {
+                    next: pr.start,
+                    end: if r.live { None } else { Some(pr.end) },
+                    done,
+                },
+            );
         }
         let (mut scanned, mut matched) = (0u64, 0u64);
-        let done = |reason: &str, scanned: u64, matched: u64| Event::Done { reason: reason.into(), scanned, matched, elapsed_ms: began.elapsed().as_millis() };
+        let done = |reason: &str, scanned: u64, matched: u64| Event::Done {
+            reason: reason.into(),
+            scanned,
+            matched,
+            elapsed_ms: began.elapsed().as_millis(),
+        };
         if !r.live && state.values().all(|s| s.done) {
             emit(done("end", 0, 0));
             return Ok(());
@@ -269,7 +325,10 @@ impl Conn {
             if ahead > 0.0 {
                 let until = Instant::now() + Duration::from_secs_f64(ahead);
                 while Instant::now() < until && !stop.load(Ordering::Relaxed) {
-                    std::thread::sleep(Duration::from_millis(50).min(until.saturating_duration_since(Instant::now())));
+                    std::thread::sleep(
+                        Duration::from_millis(50)
+                            .min(until.saturating_duration_since(Instant::now())),
+                    );
                 }
                 continue;
             }
@@ -278,14 +337,21 @@ impl Conn {
             let mut by_leader: BTreeMap<i32, Vec<i32>> = BTreeMap::new();
             for (p, s) in &state {
                 if !s.done {
-                    by_leader.entry(*leaders.get(p).unwrap_or(&-1)).or_default().push(*p);
+                    by_leader
+                        .entry(*leaders.get(p).unwrap_or(&-1))
+                        .or_default()
+                        .push(*p);
                 }
             }
             if by_leader.contains_key(&-1) {
                 // A partition has no leader right now: refresh and retry.
                 std::thread::sleep(Duration::from_millis(500));
                 let md = self.topic_metadata(topic)?;
-                leaders = md.topics[0].partitions.iter().map(|p| (p.partition_index, p.leader_id.0)).collect();
+                leaders = md.topics[0]
+                    .partitions
+                    .iter()
+                    .map(|p| (p.partition_index, p.leader_id.0))
+                    .collect();
                 continue;
             }
             let mut got_any = false;
@@ -319,7 +385,11 @@ impl Conn {
                     .with_replica_id((-1).into())
                     .with_max_wait_ms(500)
                     .with_min_bytes(1)
-                    .with_topics(vec![FetchTopic::default().with_topic(tname(topic)).with_partitions(fparts)]);
+                    .with_topics(vec![
+                        FetchTopic::default()
+                            .with_topic(tname(topic))
+                            .with_partitions(fparts),
+                    ]);
                 if v >= 3 {
                     req = req.with_max_bytes(fetch_max);
                 }
@@ -430,7 +500,10 @@ impl Conn {
                         // compacted offsets or transaction markers).
                         let s = state.get_mut(&p).unwrap();
                         if let Some(e) = s.end
-                            && (s.next >= e || pd.high_watermark >= 0 && s.next >= pd.high_watermark && s.next >= e)
+                            && (s.next >= e
+                                || pd.high_watermark >= 0
+                                    && s.next >= pd.high_watermark
+                                    && s.next >= e)
                         {
                             s.done = true;
                         }
@@ -447,7 +520,11 @@ impl Conn {
             if refresh {
                 std::thread::sleep(Duration::from_millis(300));
                 let md = self.topic_metadata(topic)?;
-                leaders = md.topics[0].partitions.iter().map(|p| (p.partition_index, p.leader_id.0)).collect();
+                leaders = md.topics[0]
+                    .partitions
+                    .iter()
+                    .map(|p| (p.partition_index, p.leader_id.0))
+                    .collect();
                 conns.retain(|id, _| leaders.values().any(|l| l == id));
             }
             if !r.live && state.values().all(|s| s.done) {
@@ -461,25 +538,39 @@ impl Conn {
             }
             if last_progress.elapsed() > PROGRESS_TICK {
                 last_progress = Instant::now();
-                emit(Event::Progress { scanned, matched, elapsed_ms: began.elapsed().as_millis() });
+                emit(Event::Progress {
+                    scanned,
+                    matched,
+                    elapsed_ms: began.elapsed().as_millis(),
+                });
             }
         }
     }
 
-    fn to_message(&self, partition: i32, rec: &kafka_protocol::records::Record, kf: &str, vf: &str) -> Message {
+    fn to_message(
+        &self,
+        partition: i32,
+        rec: &kafka_protocol::records::Record,
+        kf: &str,
+        vf: &str,
+    ) -> Message {
         let mut m = Message {
             partition,
             offset: rec.offset,
             timestamp: rec.timestamp,
             key: self.decode(rec.key.as_deref(), kf),
             value: self.decode(rec.value.as_deref(), vf),
-            size: rec.key.as_ref().map_or(0, |b| b.len()) + rec.value.as_ref().map_or(0, |b| b.len()),
+            size: rec.key.as_ref().map_or(0, |b| b.len())
+                + rec.value.as_ref().map_or(0, |b| b.len()),
             headers: Vec::with_capacity(rec.headers.len()),
         };
         for (k, v) in &rec.headers {
             let d = super::codec::decode(v.as_deref(), "auto");
             m.size += k.len() + v.as_ref().map_or(0, |b| b.len());
-            m.headers.push((k.as_str().to_string(), if d.null { String::new() } else { d.text }));
+            m.headers.push((
+                k.as_str().to_string(),
+                if d.null { String::new() } else { d.text },
+            ));
         }
         m
     }

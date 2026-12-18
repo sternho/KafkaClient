@@ -11,8 +11,17 @@ use crate::config::Cluster;
 
 fn conn() -> Option<Arc<Conn>> {
     let bs = std::env::var("KAFKA_TEST_BOOTSTRAP").ok()?;
-    let c = Cluster { id: "t".into(), name: "t".into(), bootstrap_servers: vec![bs], security: "PLAINTEXT".into(), ..Default::default() };
-    let env = Env { client_id: crate::config::new_client_id(), config_dir: std::env::temp_dir() };
+    let c = Cluster {
+        id: "t".into(),
+        name: "t".into(),
+        bootstrap_servers: vec![bs],
+        security: "PLAINTEXT".into(),
+        ..Default::default()
+    };
+    let env = Env {
+        client_id: crate::config::new_client_id(),
+        config_dir: std::env::temp_dir(),
+    };
     Some(Conn::open(&c, &env).unwrap())
 }
 
@@ -20,37 +29,59 @@ fn conn() -> Option<Arc<Conn>> {
 #[ignore]
 fn live_end_to_end() {
     let Some(c) = conn() else { return };
-    let t = test(&c.cluster, &Env { client_id: crate::config::new_client_id(), config_dir: std::env::temp_dir() });
+    let t = test(
+        &c.cluster,
+        &Env {
+            client_id: crate::config::new_client_id(),
+            config_dir: std::env::temp_dir(),
+        },
+    );
     println!("test: {t:?}");
     assert!(t.ok, "{}", t.error);
-    c.client.with_any(|b| {
-        let mut v: Vec<_> = b.all_versions().iter().map(|(k, r)| (*k, *r)).collect();
-        v.sort();
-        println!("api versions: {v:?}");
-        Ok(())
-    }).unwrap();
+    c.client
+        .with_any(|b| {
+            let mut v: Vec<_> = b.all_versions().iter().map(|(k, r)| (*k, *r)).collect();
+            v.sort();
+            println!("api versions: {v:?}");
+            Ok(())
+        })
+        .unwrap();
     let o = c.overview().unwrap();
     println!("overview: {o:?}");
     println!("groups: {:?}", c.list_group_names());
 
     let topic = format!("kc-test-{}", crate::config::new_id());
-    c.create_topic(&admin::CreateTopicReq { name: topic.clone(), partitions: 3, replication_factor: 1, configs: vec![("retention.ms".into(), "3600000".into())] }).unwrap();
+    c.create_topic(&admin::CreateTopicReq {
+        name: topic.clone(),
+        partitions: 3,
+        replication_factor: 1,
+        configs: vec![("retention.ms".into(), "3600000".into())],
+    })
+    .unwrap();
     std::thread::sleep(std::time::Duration::from_secs(1));
     let before = chrono::Utc::now().timestamp_millis() - 1;
     let r = c
-        .produce(&topic, &ProduceReq {
-            key: Some("k{{i}}".into()),
-            key_format: "string".into(),
-            value: Some(r#"{"n":{{i}},"user":{"id":"u{{i}}"}}"#.into()),
-            value_format: "json".into(),
-            headers: vec![("trace".into(), "t{{i}}".into())],
-            partition: -1,
-            count: 1200,
-            interpolate: true,
-            ..Default::default()
-        })
+        .produce(
+            &topic,
+            &ProduceReq {
+                key: Some("k{{i}}".into()),
+                key_format: "string".into(),
+                value: Some(r#"{"n":{{i}},"user":{"id":"u{{i}}"}}"#.into()),
+                value_format: "json".into(),
+                headers: vec![("trace".into(), "t{{i}}".into())],
+                partition: -1,
+                count: 1200,
+                interpolate: true,
+                ..Default::default()
+            },
+        )
         .unwrap();
-    println!("produced {} in {}ms, first {:?}", r.count, r.elapsed_ms, &r.records[..3]);
+    println!(
+        "produced {} in {}ms, first {:?}",
+        r.count,
+        r.elapsed_ms,
+        &r.records[..3]
+    );
     assert_eq!(r.count, 1200);
     let after = chrono::Utc::now().timestamp_millis() + 1;
 
@@ -60,38 +91,137 @@ fn live_end_to_end() {
     assert_eq!(d.partitions.len(), 3);
 
     // Last 5 per partition.
-    let (msgs, reason) = collect(&c, &topic, ConsumeReq { start: Start::LastN, limit: 5, ..Default::default() }).unwrap();
+    let (msgs, reason) = collect(
+        &c,
+        &topic,
+        ConsumeReq {
+            start: Start::LastN,
+            limit: 5,
+            ..Default::default()
+        },
+    )
+    .unwrap();
     assert_eq!(msgs.len(), 15, "{reason}");
     // Whole topic.
-    let (msgs, reason) = collect(&c, &topic, ConsumeReq { start: Start::Earliest, limit: 5000, ..Default::default() }).unwrap();
+    let (msgs, reason) = collect(
+        &c,
+        &topic,
+        ConsumeReq {
+            start: Start::Earliest,
+            limit: 5000,
+            ..Default::default()
+        },
+    )
+    .unwrap();
     assert_eq!((msgs.len(), reason.as_str()), (1200, "end"));
     assert_eq!(msgs[0].headers[0].0, "trace");
     // A search needs a range.
-    let fs = FilterSet { or: false, filters: vec![Filter { field: "value".into(), op: "jsonEquals".into(), path: "user.id".into(), value: "u42".into(), ..Default::default() }] };
-    assert!(collect(&c, &topic, ConsumeReq { start: Start::Earliest, filters: fs.clone(), ..Default::default() }).is_err());
-    let (msgs, _) = collect(&c, &topic, ConsumeReq { start: Start::Timestamp, timestamp: before, end_timestamp: after, filters: fs, limit: 100, ..Default::default() }).unwrap();
+    let fs = FilterSet {
+        or: false,
+        filters: vec![Filter {
+            field: "value".into(),
+            op: "jsonEquals".into(),
+            path: "user.id".into(),
+            value: "u42".into(),
+            ..Default::default()
+        }],
+    };
+    assert!(
+        collect(
+            &c,
+            &topic,
+            ConsumeReq {
+                start: Start::Earliest,
+                filters: fs.clone(),
+                ..Default::default()
+            }
+        )
+        .is_err()
+    );
+    let (msgs, _) = collect(
+        &c,
+        &topic,
+        ConsumeReq {
+            start: Start::Timestamp,
+            timestamp: before,
+            end_timestamp: after,
+            filters: fs,
+            limit: 100,
+            ..Default::default()
+        },
+    )
+    .unwrap();
     assert_eq!(msgs.len(), 1);
     assert_eq!(msgs[0].key.text, "k42");
     // Key partition hint scans only one partition.
-    let fs = FilterSet { or: false, filters: vec![Filter { field: "key".into(), op: "equals".into(), value: "k7".into(), case_sensitive: true, ..Default::default() }] };
-    let (msgs, _) = collect(&c, &topic, ConsumeReq { start: Start::Timestamp, timestamp: before, end_timestamp: after, filters: fs, key_partition_hint: true, ..Default::default() }).unwrap();
+    let fs = FilterSet {
+        or: false,
+        filters: vec![Filter {
+            field: "key".into(),
+            op: "equals".into(),
+            value: "k7".into(),
+            case_sensitive: true,
+            ..Default::default()
+        }],
+    };
+    let (msgs, _) = collect(
+        &c,
+        &topic,
+        ConsumeReq {
+            start: Start::Timestamp,
+            timestamp: before,
+            end_timestamp: after,
+            filters: fs,
+            key_partition_hint: true,
+            ..Default::default()
+        },
+    )
+    .unwrap();
     assert_eq!(msgs.len(), 1);
     // Max scan.
-    let (msgs, reason) = collect(&c, &topic, ConsumeReq { start: Start::Earliest, max_scan: 100, limit: 5000, ..Default::default() }).unwrap();
+    let (msgs, reason) = collect(
+        &c,
+        &topic,
+        ConsumeReq {
+            start: Start::Earliest,
+            max_scan: 100,
+            limit: 5000,
+            ..Default::default()
+        },
+    )
+    .unwrap();
     assert_eq!((msgs.len(), reason.as_str()), (100, "maxScan"));
 
     let cfgs = c.topic_configs(&topic).unwrap();
-    assert!(cfgs.iter().any(|e| e.name == "retention.ms" && e.value.as_deref() == Some("3600000") && !e.is_default));
-    c.alter_topic_configs(&topic, &[("retention.ms".into(), "7200000".into())], &[]).unwrap();
-    c.alter_topic_configs(&topic, &[], &["retention.ms".into()]).unwrap();
+    assert!(cfgs.iter().any(|e| e.name == "retention.ms"
+        && e.value.as_deref() == Some("3600000")
+        && !e.is_default));
+    c.alter_topic_configs(&topic, &[("retention.ms".into(), "7200000".into())], &[])
+        .unwrap();
+    c.alter_topic_configs(&topic, &[], &["retention.ms".into()])
+        .unwrap();
     let cfgs = c.topic_configs(&topic).unwrap();
-    assert!(cfgs.iter().any(|e| e.name == "retention.ms" && e.is_default));
+    assert!(
+        cfgs.iter()
+            .any(|e| e.name == "retention.ms" && e.is_default)
+    );
     c.set_partitions(&topic, 4).unwrap();
 
     // Groups: commit offsets through a reset, then read them back.
     let group = format!("kc-test-group-{}", crate::config::new_id());
     let rows = c
-        .reset_offsets(&group, &groups::ResetReq { topics: vec![topic.clone()], partitions: vec![], strategy: groups::ResetStrategy::Earliest, offset: 0, timestamp: 0, shift: 0, dry_run: false })
+        .reset_offsets(
+            &group,
+            &groups::ResetReq {
+                topics: vec![topic.clone()],
+                partitions: vec![],
+                strategy: groups::ResetStrategy::Earliest,
+                offset: 0,
+                timestamp: 0,
+                shift: 0,
+                dry_run: false,
+            },
+        )
         .unwrap();
     println!("reset rows: {rows:?}");
     std::thread::sleep(std::time::Duration::from_millis(500));
@@ -99,9 +229,23 @@ fn live_end_to_end() {
     println!("group: {:?} lag={:?}", g.summary.state, g.summary.total_lag);
     assert_eq!(g.summary.total_lag, Some(1200));
     let list = c.list_groups().unwrap();
-    assert!(list.iter().any(|x| x.name == group && x.total_lag == Some(1200)));
+    assert!(
+        list.iter()
+            .any(|x| x.name == group && x.total_lag == Some(1200))
+    );
     let rows = c
-        .reset_offsets(&group, &groups::ResetReq { topics: vec![topic.clone()], partitions: vec![0], strategy: groups::ResetStrategy::Shift, offset: 0, timestamp: 0, shift: 10, dry_run: true })
+        .reset_offsets(
+            &group,
+            &groups::ResetReq {
+                topics: vec![topic.clone()],
+                partitions: vec![0],
+                strategy: groups::ResetStrategy::Shift,
+                offset: 0,
+                timestamp: 0,
+                shift: 10,
+                dry_run: true,
+            },
+        )
         .unwrap();
     assert_eq!(rows.len(), 1);
     assert_eq!(rows[0].new, 10);

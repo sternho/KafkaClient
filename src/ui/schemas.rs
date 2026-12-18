@@ -26,7 +26,10 @@ impl SchemasPage {
     pub fn ui(&mut self, ui: &mut Ui, cx: &mut Ctx) {
         widgets::heading(ui, "Schema Registry");
         if cx.conn.registry.is_none() {
-            widgets::info_box(ui, "No Schema Registry is configured for this cluster. Edit the cluster (Clusters page) and enter the registry URL to browse subjects and decode Avro, Protobuf and JSON Schema messages.");
+            widgets::info_box(
+                ui,
+                "No Schema Registry is configured for this cluster. Edit the cluster (Clusters page) and enter the registry URL to browse subjects and decode Avro, Protobuf and JSON Schema messages.",
+            );
             return;
         }
         self.list.poll();
@@ -35,7 +38,10 @@ impl SchemasPage {
         }
         ui.horizontal(|ui| {
             widgets::search_box(ui, &mut self.search, "Search subjects…", 280.0);
-            if ui.add_enabled(!self.list.running(), egui::Button::new("Refresh")).clicked() {
+            if ui
+                .add_enabled(!self.list.running(), egui::Button::new("Refresh"))
+                .clicked()
+            {
                 self.refresh(cx);
             }
             if self.list.running() {
@@ -47,7 +53,10 @@ impl SchemasPage {
         }
         let Some(list) = self.list.ok() else { return };
         let q = self.search.to_lowercase();
-        let rows: Vec<&SubjectRow> = list.iter().filter(|s| q.is_empty() || s.name.to_lowercase().contains(&q)).collect();
+        let rows: Vec<&SubjectRow> = list
+            .iter()
+            .filter(|s| q.is_empty() || s.name.to_lowercase().contains(&q))
+            .collect();
         widgets::subtle(ui, format!("{} of {} subjects", rows.len(), list.len()));
         let mut open = None;
         TableBuilder::new(ui)
@@ -71,7 +80,11 @@ impl SchemasPage {
                 body.rows(22.0, rows.len(), |mut r| {
                     let s = rows[r.index()];
                     r.col(|ui| {
-                        ui.add(egui::Label::new(RichText::new(&s.name).monospace()).truncate().selectable(false));
+                        ui.add(
+                            egui::Label::new(RichText::new(&s.name).monospace())
+                                .truncate()
+                                .selectable(false),
+                        );
                     });
                     let l = s.latest.as_ref();
                     r.col(|ui| {
@@ -84,7 +97,10 @@ impl SchemasPage {
                         ui.label(l.map(|x| x.id.to_string()).unwrap_or_default());
                     });
                     r.col(|ui| {
-                        ui.label(l.map(|x| x.references.len().to_string()).unwrap_or_default());
+                        ui.label(
+                            l.map(|x| x.references.len().to_string())
+                                .unwrap_or_default(),
+                        );
                     });
                     if r.response().clicked() {
                         open = Some(s.name.clone());
@@ -102,14 +118,28 @@ impl SchemasPage {
             let reg = conn.registry()?;
             let names = reg.subjects(false)?;
             let latest = reg.latest_schemas().unwrap_or(None).unwrap_or_default();
-            let mut rows: Vec<SubjectRow> = names.into_iter().map(|n| SubjectRow { latest: latest.iter().find(|s| s.subject == n).cloned(), name: n }).collect();
+            let mut rows: Vec<SubjectRow> = names
+                .into_iter()
+                .map(|n| SubjectRow {
+                    latest: latest.iter().find(|s| s.subject == n).cloned(),
+                    name: n,
+                })
+                .collect();
             rows.sort_by(|a, b| a.name.cmp(&b.name));
             Ok(rows)
         });
     }
 }
 
-const LEVELS: [&str; 7] = ["BACKWARD", "BACKWARD_TRANSITIVE", "FORWARD", "FORWARD_TRANSITIVE", "FULL", "FULL_TRANSITIVE", "NONE"];
+const LEVELS: [&str; 7] = [
+    "BACKWARD",
+    "BACKWARD_TRANSITIVE",
+    "FORWARD",
+    "FORWARD_TRANSITIVE",
+    "FULL",
+    "FULL_TRANSITIVE",
+    "NONE",
+];
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Tab {
@@ -166,17 +196,21 @@ impl SubjectPage {
     fn load(&mut self, cx: &Ctx) {
         let conn = cx.conn.clone();
         let s = self.subject.clone();
-        self.versions.respawn(&cx.egui, move || conn.registry()?.versions(&s));
+        self.versions
+            .respawn(&cx.egui, move || conn.registry()?.versions(&s));
         let conn = cx.conn.clone();
         let s = self.subject.clone();
-        self.compat.respawn(&cx.egui, move || conn.registry()?.compatibility(&s));
+        self.compat
+            .respawn(&cx.egui, move || conn.registry()?.compatibility(&s));
     }
 
     fn select(&mut self, cx: &Ctx, v: i32) {
         self.version = Some(v);
         let conn = cx.conn.clone();
         let s = self.subject.clone();
-        self.schema = Task::spawn(&cx.egui, move || conn.registry()?.subject_version(&s, &v.to_string()));
+        self.schema = Task::spawn(&cx.egui, move || {
+            conn.registry()?.subject_version(&s, &v.to_string())
+        });
     }
 
     pub fn ui(&mut self, ui: &mut Ui, cx: &mut Ctx) {
@@ -222,7 +256,13 @@ impl SubjectPage {
             }
             ui.label(RichText::new(&self.subject).size(19.0).strong().monospace());
             if let Some((level, global)) = self.compat.ok() {
-                widgets::subtle(ui, format!("compatibility: {level}{}", if *global { " (global default)" } else { "" }));
+                widgets::subtle(
+                    ui,
+                    format!(
+                        "compatibility: {level}{}",
+                        if *global { " (global default)" } else { "" }
+                    ),
+                );
             }
             if self.versions.running() || self.op.running() {
                 ui.spinner();
@@ -232,7 +272,11 @@ impl SubjectPage {
             widgets::error_box(ui, e);
         }
         ui.horizontal(|ui| {
-            for (t, l) in [(Tab::Schema, "Schema"), (Tab::Diff, "Compare versions"), (Tab::Register, "Register new version")] {
+            for (t, l) in [
+                (Tab::Schema, "Schema"),
+                (Tab::Diff, "Compare versions"),
+                (Tab::Register, "Register new version"),
+            ] {
                 if ui.selectable_label(self.tab == t, l).clicked() {
                     self.tab = t;
                     if t == Tab::Register
@@ -241,7 +285,11 @@ impl SubjectPage {
                     {
                         self.reg_text = widgets::pretty(&s.schema);
                         self.reg_type = s.kind().to_string();
-                        self.reg_refs = if s.references.is_empty() { String::new() } else { serde_json::to_string_pretty(&s.references).unwrap_or_default() };
+                        self.reg_refs = if s.references.is_empty() {
+                            String::new()
+                        } else {
+                            serde_json::to_string_pretty(&s.references).unwrap_or_default()
+                        };
                     }
                 }
             }
@@ -253,17 +301,41 @@ impl SubjectPage {
             Tab::Register => self.register_ui(ui, cx),
         }
         let subject = self.subject.clone();
-        if self.confirm_delete_subject.show(&cx.egui, "del-subject", "Delete subject", &format!("Soft-delete subject {subject} and all its versions? Producers using it may fail."), &subject, "Delete subject") {
+        if self.confirm_delete_subject.show(
+            &cx.egui,
+            "del-subject",
+            "Delete subject",
+            &format!(
+                "Soft-delete subject {subject} and all its versions? Producers using it may fail."
+            ),
+            &subject,
+            "Delete subject",
+        ) {
             let conn = cx.conn.clone();
             let s = subject.clone();
-            self.op = Task::spawn(&cx.egui, move || conn.registry()?.delete_subject(&s).map(|_| format!("Deleted subject {s}")));
+            self.op = Task::spawn(&cx.egui, move || {
+                conn.registry()?
+                    .delete_subject(&s)
+                    .map(|_| format!("Deleted subject {s}"))
+            });
         }
         if let Some(v) = self.version
-            && self.confirm_delete_version.show(&cx.egui, "del-version", "Delete version", &format!("Soft-delete version {v} of {subject}?"), "", "Delete version")
+            && self.confirm_delete_version.show(
+                &cx.egui,
+                "del-version",
+                "Delete version",
+                &format!("Soft-delete version {v} of {subject}?"),
+                "",
+                "Delete version",
+            )
         {
             let conn = cx.conn.clone();
             let s = subject.clone();
-            self.op = Task::spawn(&cx.egui, move || conn.registry()?.delete_version(&s, v).map(|_| format!("Deleted version {v} of {s}")));
+            self.op = Task::spawn(&cx.egui, move || {
+                conn.registry()?
+                    .delete_version(&s, v)
+                    .map(|_| format!("Deleted version {v} of {s}"))
+            });
         }
     }
 
@@ -272,7 +344,10 @@ impl SubjectPage {
         ui.horizontal_wrapped(|ui| {
             ui.label("Version");
             for v in versions.iter().rev() {
-                if ui.selectable_label(self.version == Some(*v), format!("v{v}")).clicked() {
+                if ui
+                    .selectable_label(self.version == Some(*v), format!("v{v}"))
+                    .clicked()
+                {
                     self.select(cx, *v);
                 }
             }
@@ -287,22 +362,50 @@ impl SubjectPage {
             }
             combo(ui, "compat", &mut self.new_level, &LEVELS, 200.0);
             let changed = self.compat.ok().is_some_and(|(l, _)| *l != self.new_level);
-            if ui.add_enabled(changed && !ro, egui::Button::new("Set")).clicked() {
+            if ui
+                .add_enabled(changed && !ro, egui::Button::new("Set"))
+                .clicked()
+            {
                 let conn = cx.conn.clone();
                 let (s, l) = (self.subject.clone(), self.new_level.clone());
-                self.op = Task::spawn(&cx.egui, move || conn.registry()?.set_compatibility(&s, &l).map(|_| format!("Compatibility of {s} set to {l}")));
+                self.op = Task::spawn(&cx.egui, move || {
+                    conn.registry()?
+                        .set_compatibility(&s, &l)
+                        .map(|_| format!("Compatibility of {s} set to {l}"))
+                });
             }
             ui.separator();
-            if ui.add_enabled(!ro && self.version.is_some(), egui::Button::new(RichText::new("Delete version…").color(widgets::err_color(ui)))).clicked() {
+            if ui
+                .add_enabled(
+                    !ro && self.version.is_some(),
+                    egui::Button::new(
+                        RichText::new("Delete version…").color(widgets::err_color(ui)),
+                    ),
+                )
+                .clicked()
+            {
                 self.confirm_delete_version.ask();
             }
-            if ui.add_enabled(!ro, egui::Button::new(RichText::new("Delete subject…").color(widgets::err_color(ui)))).clicked() {
+            if ui
+                .add_enabled(
+                    !ro,
+                    egui::Button::new(
+                        RichText::new("Delete subject…").color(widgets::err_color(ui)),
+                    ),
+                )
+                .clicked()
+            {
                 self.confirm_delete_subject.ask();
             }
         });
-        let Some(s) = widgets::task_status(ui, &self.schema) else { return };
+        let Some(s) = widgets::task_status(ui, &self.schema) else {
+            return;
+        };
         ui.horizontal(|ui| {
-            widgets::subtle(ui, format!("{} · schema id {} · version {}", s.kind(), s.id, s.version));
+            widgets::subtle(
+                ui,
+                format!("{} · schema id {} · version {}", s.kind(), s.id, s.version),
+            );
             if ui.small_button("Copy").clicked() {
                 ui.ctx().copy_text(widgets::pretty(&s.schema));
             }
@@ -325,9 +428,15 @@ impl SubjectPage {
         }
         let text = widgets::pretty(&s.schema);
         let mut t = text.as_str();
-        egui::ScrollArea::both().auto_shrink([false, false]).show(ui, |ui| {
-            ui.add(egui::TextEdit::multiline(&mut t).code_editor().desired_width(f32::INFINITY));
-        });
+        egui::ScrollArea::both()
+            .auto_shrink([false, false])
+            .show(ui, |ui| {
+                ui.add(
+                    egui::TextEdit::multiline(&mut t)
+                        .code_editor()
+                        .desired_width(f32::INFINITY),
+                );
+            });
     }
 
     fn diff_ui(&mut self, ui: &mut Ui, cx: &mut Ctx) {
@@ -337,14 +446,20 @@ impl SubjectPage {
             for (label, slot) in [("Old", &mut self.diff_a), ("New", &mut self.diff_b)] {
                 ui.label(label);
                 let text = slot.map(|v| format!("v{v}")).unwrap_or_default();
-                egui::ComboBox::from_id_salt(label).selected_text(text).width(80.0).show_ui(ui, |ui| {
-                    for v in versions.iter().rev() {
-                        if ui.selectable_label(*slot == Some(*v), format!("v{v}")).clicked() {
-                            *slot = Some(*v);
-                            changed = true;
+                egui::ComboBox::from_id_salt(label)
+                    .selected_text(text)
+                    .width(80.0)
+                    .show_ui(ui, |ui| {
+                        for v in versions.iter().rev() {
+                            if ui
+                                .selectable_label(*slot == Some(*v), format!("v{v}"))
+                                .clicked()
+                            {
+                                *slot = Some(*v);
+                                changed = true;
+                            }
                         }
-                    }
-                });
+                    });
             }
         });
         if (changed || self.diff.is_idle())
@@ -354,58 +469,124 @@ impl SubjectPage {
             let s = self.subject.clone();
             self.diff = Task::spawn(&cx.egui, move || {
                 let r = conn.registry()?;
-                Ok((r.subject_version(&s, &a.to_string())?, r.subject_version(&s, &b.to_string())?))
+                Ok((
+                    r.subject_version(&s, &a.to_string())?,
+                    r.subject_version(&s, &b.to_string())?,
+                ))
             });
         }
-        let Some((a, b)) = widgets::task_status(ui, &self.diff) else { return };
+        let Some((a, b)) = widgets::task_status(ui, &self.diff) else {
+            return;
+        };
         let old = widgets::pretty(&a.schema);
         let new = widgets::pretty(&b.schema);
         let lines = diff_lines(&old, &new);
-        let (add, del) = (lines.iter().filter(|l| l.0 == '+').count(), lines.iter().filter(|l| l.0 == '-').count());
+        let (add, del) = (
+            lines.iter().filter(|l| l.0 == '+').count(),
+            lines.iter().filter(|l| l.0 == '-').count(),
+        );
         widgets::subtle(ui, format!("+{add} -{del} lines"));
         let dark = ui.visuals().dark_mode;
-        egui::ScrollArea::both().auto_shrink([false, false]).show(ui, |ui| {
-            for (kind, line) in &lines {
-                let (bg, prefix) = match kind {
-                    '+' => (if dark { Color32::from_rgb(20, 60, 30) } else { Color32::from_rgb(220, 250, 225) }, "+ "),
-                    '-' => (if dark { Color32::from_rgb(75, 25, 25) } else { Color32::from_rgb(255, 225, 225) }, "- "),
-                    _ => (Color32::TRANSPARENT, "  "),
-                };
-                ui.add(egui::Label::new(RichText::new(format!("{prefix}{line}")).monospace().background_color(bg)).extend());
-            }
-        });
+        egui::ScrollArea::both()
+            .auto_shrink([false, false])
+            .show(ui, |ui| {
+                for (kind, line) in &lines {
+                    let (bg, prefix) = match kind {
+                        '+' => (
+                            if dark {
+                                Color32::from_rgb(20, 60, 30)
+                            } else {
+                                Color32::from_rgb(220, 250, 225)
+                            },
+                            "+ ",
+                        ),
+                        '-' => (
+                            if dark {
+                                Color32::from_rgb(75, 25, 25)
+                            } else {
+                                Color32::from_rgb(255, 225, 225)
+                            },
+                            "- ",
+                        ),
+                        _ => (Color32::TRANSPARENT, "  "),
+                    };
+                    ui.add(
+                        egui::Label::new(
+                            RichText::new(format!("{prefix}{line}"))
+                                .monospace()
+                                .background_color(bg),
+                        )
+                        .extend(),
+                    );
+                }
+            });
     }
 
     fn register_ui(&mut self, ui: &mut Ui, cx: &mut Ctx) {
         let ro = cx.read_only();
         ui.horizontal(|ui| {
             ui.label("Type");
-            combo(ui, "regtype", &mut self.reg_type, &["AVRO", "PROTOBUF", "JSON"], 110.0);
+            combo(
+                ui,
+                "regtype",
+                &mut self.reg_type,
+                &["AVRO", "PROTOBUF", "JSON"],
+                110.0,
+            );
             if ui.small_button("Format JSON").clicked() {
                 self.reg_text = widgets::pretty(&self.reg_text);
             }
         });
-        ui.add(egui::TextEdit::multiline(&mut self.reg_text).code_editor().desired_rows(14).desired_width(f32::INFINITY).hint_text("schema"));
+        ui.add(
+            egui::TextEdit::multiline(&mut self.reg_text)
+                .code_editor()
+                .desired_rows(14)
+                .desired_width(f32::INFINITY)
+                .hint_text("schema"),
+        );
         egui::CollapsingHeader::new("References (optional)").default_open(!self.reg_refs.is_empty()).show(ui, |ui| {
             ui.add(egui::TextEdit::multiline(&mut self.reg_refs).code_editor().desired_rows(3).desired_width(f32::INFINITY).hint_text("[{\"name\": \"common.proto\", \"subject\": \"common\", \"version\": 1}]"));
         });
         let parse = |s: &Self| -> Result<Schema, String> {
-            let references: Vec<Reference> = if s.reg_refs.trim().is_empty() { vec![] } else { serde_json::from_str(&s.reg_refs).map_err(|e| format!("references: {e}"))? };
-            Ok(Schema { schema: s.reg_text.clone(), schema_type: s.reg_type.clone(), references, ..Default::default() })
+            let references: Vec<Reference> = if s.reg_refs.trim().is_empty() {
+                vec![]
+            } else {
+                serde_json::from_str(&s.reg_refs).map_err(|e| format!("references: {e}"))?
+            };
+            Ok(Schema {
+                schema: s.reg_text.clone(),
+                schema_type: s.reg_type.clone(),
+                references,
+                ..Default::default()
+            })
         };
         ui.horizontal(|ui| {
-            if ui.add_enabled(!self.check.running(), egui::Button::new("Check compatibility")).clicked() {
+            if ui
+                .add_enabled(
+                    !self.check.running(),
+                    egui::Button::new("Check compatibility"),
+                )
+                .clicked()
+            {
                 match parse(self) {
                     Ok(sc) => {
                         let conn = cx.conn.clone();
                         let s = self.subject.clone();
-                        self.check = Task::spawn(&cx.egui, move || conn.registry()?.check_compatibility(&s, &sc));
+                        self.check = Task::spawn(&cx.egui, move || {
+                            conn.registry()?.check_compatibility(&s, &sc)
+                        });
                     }
                     Err(e) => self.check.result = Some(Err(e)),
                 }
             }
             let ok = self.check.ok().is_some_and(|(c, _)| *c);
-            if ui.add_enabled(ok && !ro, egui::Button::new("Register…")).on_disabled_hover_text("Check compatibility first; the cluster must not be read-only").clicked() {
+            if ui
+                .add_enabled(ok && !ro, egui::Button::new("Register…"))
+                .on_disabled_hover_text(
+                    "Check compatibility first; the cluster must not be read-only",
+                )
+                .clicked()
+            {
                 self.confirm_register.ask();
             }
             if self.check.running() {
@@ -417,7 +598,10 @@ impl SubjectPage {
         }
         if let Some((ok, msgs)) = self.check.ok() {
             if *ok {
-                ui.label(RichText::new("Compatible with the latest version").color(widgets::ok_color(ui)));
+                ui.label(
+                    RichText::new("Compatible with the latest version")
+                        .color(widgets::ok_color(ui)),
+                );
             } else {
                 ui.label(RichText::new("Not compatible").color(widgets::err_color(ui)));
             }
@@ -452,7 +636,11 @@ fn diff_lines(a: &str, b: &str) -> Vec<(char, String)> {
     let mut dp = vec![vec![0u32; m + 1]; n + 1];
     for i in (0..n).rev() {
         for j in (0..m).rev() {
-            dp[i][j] = if a[i] == b[j] { dp[i + 1][j + 1] + 1 } else { dp[i + 1][j].max(dp[i][j + 1]) };
+            dp[i][j] = if a[i] == b[j] {
+                dp[i + 1][j + 1] + 1
+            } else {
+                dp[i + 1][j].max(dp[i][j + 1])
+            };
         }
     }
     let (mut i, mut j) = (0, 0);

@@ -17,7 +17,11 @@ pub fn kerr(code: i16) -> String {
                 out.push(ch.to_ascii_uppercase());
             }
             let hint = hint(code);
-            if hint.is_empty() { out } else { format!("{out} ({hint})") }
+            if hint.is_empty() {
+                out
+            } else {
+                format!("{out} ({hint})")
+            }
         }
     }
 }

@@ -23,7 +23,10 @@ impl GroupsPage {
         }
         ui.horizontal(|ui| {
             widgets::heading(ui, "Consumer groups");
-            if ui.add_enabled(!self.list.running(), egui::Button::new("Refresh")).clicked() {
+            if ui
+                .add_enabled(!self.list.running(), egui::Button::new("Refresh"))
+                .clicked()
+            {
                 self.refresh(cx);
             }
             if self.list.running() {
@@ -38,7 +41,14 @@ impl GroupsPage {
         }
         let Some(list) = self.list.ok() else { return };
         let q = self.search.to_lowercase();
-        let mut rows: Vec<&GroupSummary> = list.iter().filter(|g| q.is_empty() || g.name.to_lowercase().contains(&q) || g.topics.iter().any(|t| t.to_lowercase().contains(&q))).collect();
+        let mut rows: Vec<&GroupSummary> = list
+            .iter()
+            .filter(|g| {
+                q.is_empty()
+                    || g.name.to_lowercase().contains(&q)
+                    || g.topics.iter().any(|t| t.to_lowercase().contains(&q))
+            })
+            .collect();
         let (col, desc) = self.sort;
         rows.sort_by(|a, b| {
             let o = match col {
@@ -51,6 +61,7 @@ impl GroupsPage {
         });
         widgets::subtle(ui, format!("{} of {} groups", rows.len(), list.len()));
         let mut open = None;
+        let mut reset = None;
         TableBuilder::new(ui)
             .id_salt("groups")
             .striped(true)
@@ -63,15 +74,32 @@ impl GroupsPage {
             .column(Column::initial(110.0))
             .column(Column::remainder())
             .header(24.0, |mut h| {
-                for (i, t) in ["Group", "State", "Members", "Topics", "Lag", ""].iter().enumerate() {
+                for (i, t) in ["Group", "State", "Members", "Topics", "Lag", ""]
+                    .iter()
+                    .enumerate()
+                {
                     h.col(|ui| {
                         if i == 3 || i == 5 {
                             ui.strong(*t);
                             return;
                         }
-                        let arrow = if self.sort.0 == i { if self.sort.1 { " ▼" } else { " ▲" } } else { "" };
-                        if ui.add(egui::Button::new(RichText::new(format!("{t}{arrow}")).strong()).frame(false)).clicked() {
-                            self.sort = if self.sort.0 == i { (i, !self.sort.1) } else { (i, i == 4) };
+                        let arrow = if self.sort.0 == i {
+                            if self.sort.1 { " ▼" } else { " ▲" }
+                        } else {
+                            ""
+                        };
+                        if ui
+                            .add(
+                                egui::Button::new(RichText::new(format!("{t}{arrow}")).strong())
+                                    .frame(false),
+                            )
+                            .clicked()
+                        {
+                            self.sort = if self.sort.0 == i {
+                                (i, !self.sort.1)
+                            } else {
+                                (i, i == 4)
+                            };
                         }
                     });
                 }
@@ -80,35 +108,53 @@ impl GroupsPage {
                 body.rows(22.0, rows.len(), |mut r| {
                     let g = rows[r.index()];
                     r.col(|ui| {
-                        ui.add(egui::Label::new(RichText::new(&g.name).monospace()).truncate().selectable(false));
+                        ui.add(
+                            egui::Label::new(RichText::new(&g.name).monospace())
+                                .truncate()
+                                .selectable(false),
+                        );
                     });
                     r.col(|ui| state_label(ui, &g.state));
                     r.col(|ui| {
                         ui.label(g.members.to_string());
                     });
                     r.col(|ui| {
-                        ui.add(egui::Label::new(g.topics.join(", ")).truncate().selectable(false));
+                        ui.add(
+                            egui::Label::new(g.topics.join(", "))
+                                .truncate()
+                                .selectable(false),
+                        );
                     });
                     r.col(|ui| match g.total_lag {
                         Some(l) => {
                             let t = RichText::new(fmt_count(l));
-                            ui.label(if l > 0 { t.color(widgets::warn_color(ui)) } else { t });
+                            ui.label(if l > 0 {
+                                t.color(widgets::warn_color(ui))
+                            } else {
+                                t
+                            });
                         }
                         None => {
                             ui.label("–");
                         }
                     });
                     r.col(|ui| {
+                        if ui.small_button("Reset offsets").clicked() {
+                            reset = Some(g.name.clone());
+                        }
                         if !g.error.is_empty() {
-                            ui.label(RichText::new("(!)").color(widgets::err_color(ui))).on_hover_text(&g.error);
+                            ui.label(RichText::new("(!)").color(widgets::err_color(ui)))
+                                .on_hover_text(&g.error);
                         }
                     });
-                    if r.response().clicked() {
+                    if r.response().clicked() && reset.is_none() {
                         open = Some(g.name.clone());
                     }
                 });
             });
-        if let Some(g) = open {
+        if let Some(g) = reset {
+            cx.actions.push(Action::ResetGroup(g));
+        } else if let Some(g) = open {
             cx.actions.push(Action::OpenGroup(g));
         }
     }
@@ -123,7 +169,9 @@ fn state_label(ui: &mut Ui, s: &str) {
     let c = match s {
         "Stable" => widgets::ok_color(ui),
         "Dead" => widgets::err_color(ui),
-        "PreparingRebalance" | "CompletingRebalance" | "Assigning" | "Reconciling" => widgets::warn_color(ui),
+        "PreparingRebalance" | "CompletingRebalance" | "Assigning" | "Reconciling" => {
+            widgets::warn_color(ui)
+        }
         _ => widgets::muted(ui),
     };
     ui.label(RichText::new(s).color(c));
@@ -174,6 +222,11 @@ impl GroupPage {
         }
     }
 
+    /// Opens the page with the reset form showing.
+    pub fn show_reset(&mut self) {
+        self.show_reset = true;
+    }
+
     fn refresh(&mut self, cx: &Ctx) {
         let conn = cx.conn.clone();
         let g = self.name.clone();
@@ -188,15 +241,27 @@ impl GroupPage {
             "shift" => ResetStrategy::Shift,
             _ => ResetStrategy::Latest,
         };
-        let timestamp = if strategy == ResetStrategy::Timestamp { widgets::parse_time(&self.time).ok_or("enter the date/time as YYYY-MM-DD HH:MM:SS")? } else { 0 };
+        let timestamp = if strategy == ResetStrategy::Timestamp {
+            widgets::parse_time(&self.time).ok_or("enter the date/time as YYYY-MM-DD HH:MM:SS")?
+        } else {
+            0
+        };
         let partitions = self
             .partitions
             .split([',', ' '])
             .filter(|s| !s.trim().is_empty())
-            .map(|s| s.trim().parse::<i32>().map_err(|_| format!("invalid partition {s:?}")))
+            .map(|s| {
+                s.trim()
+                    .parse::<i32>()
+                    .map_err(|_| format!("invalid partition {s:?}"))
+            })
             .collect::<Result<Vec<_>, _>>()?;
         Ok(ResetReq {
-            topics: if self.topic.is_empty() { vec![] } else { vec![self.topic.clone()] },
+            topics: if self.topic.is_empty() {
+                vec![]
+            } else {
+                vec![self.topic.clone()]
+            },
             partitions,
             strategy,
             offset: self.offset,
@@ -212,7 +277,11 @@ impl GroupPage {
         if self.apply.poll() {
             if let Some(Ok(rows)) = &self.apply.result {
                 let errors = rows.iter().filter(|r| !r.error.is_empty()).count();
-                cx.toast(if errors == 0 { format!("Offsets of {} partition(s) reset", rows.len()) } else { format!("{errors} partition(s) failed; see the table") });
+                cx.toast(if errors == 0 {
+                    format!("Offsets of {} partition(s) reset", rows.len())
+                } else {
+                    format!("{errors} partition(s) failed; see the table")
+                });
             }
             self.refresh(cx);
         }
@@ -256,22 +325,41 @@ impl GroupPage {
                     d.summary.coordinator,
                     d.summary.protocol_type,
                     d.summary.protocol,
-                    d.summary.total_lag.map(fmt_count).unwrap_or_else(|| "–".into())
+                    d.summary
+                        .total_lag
+                        .map(fmt_count)
+                        .unwrap_or_else(|| "–".into())
                 ),
             );
         });
         ui.add_space(4.0);
         let ro = cx.read_only();
         ui.horizontal(|ui| {
-            if ui.selectable_label(self.show_reset, "Reset offsets…").clicked() {
+            let label = if self.show_reset {
+                "Hide reset offsets"
+            } else {
+                "Reset offsets…"
+            };
+            if ui
+                .add(egui::Button::new(label).selected(self.show_reset))
+                .clicked()
+            {
                 self.show_reset = !self.show_reset;
-                if self.topic.is_empty()
-                    && let Some(t) = d.summary.topics.first()
-                {
-                    self.topic = t.clone();
-                }
             }
-            if ui.add_enabled(!ro, egui::Button::new(RichText::new("Delete group…").color(widgets::err_color(ui)))).on_disabled_hover_text("The cluster is read-only").clicked() {
+            if self.show_reset
+                && self.topic.is_empty()
+                && let Some(t) = d.summary.topics.first()
+            {
+                self.topic = t.clone();
+            }
+            if ui
+                .add_enabled(
+                    !ro,
+                    egui::Button::new(RichText::new("Delete group…").color(widgets::err_color(ui))),
+                )
+                .on_disabled_hover_text("The cluster is read-only")
+                .clicked()
+            {
                 self.confirm_delete.ask();
             }
         });
@@ -304,9 +392,15 @@ impl GroupPage {
                     body.rows(22.0, d.members.len(), |mut r| {
                         let m = &d.members[r.index()];
                         r.col(|ui| {
-                            let resp = ui.add(egui::Label::new(RichText::new(&m.member_id).monospace().small()).truncate());
+                            let resp = ui.add(
+                                egui::Label::new(RichText::new(&m.member_id).monospace().small())
+                                    .truncate(),
+                            );
                             if !m.instance_id.is_empty() {
-                                resp.on_hover_text(format!("static member (group.instance.id): {}", m.instance_id));
+                                resp.on_hover_text(format!(
+                                    "static member (group.instance.id): {}",
+                                    m.instance_id
+                                ));
                             }
                         });
                         r.col(|ui| {
@@ -333,7 +427,15 @@ impl GroupPage {
             .columns(Column::initial(120.0), 4)
             .column(Column::remainder().clip(true))
             .header(22.0, |mut h| {
-                for t in ["Topic", "Part.", "Committed", "Start", "End", "Lag", "Consumer"] {
+                for t in [
+                    "Topic",
+                    "Part.",
+                    "Committed",
+                    "Start",
+                    "End",
+                    "Lag",
+                    "Consumer",
+                ] {
                     h.col(|ui| {
                         ui.strong(t);
                     });
@@ -351,7 +453,11 @@ impl GroupPage {
                         ui.label(o.partition.to_string());
                     });
                     r.col(|ui| {
-                        ui.label(if o.committed < 0 { "–".into() } else { fmt_count(o.committed) });
+                        ui.label(if o.committed < 0 {
+                            "–".into()
+                        } else {
+                            fmt_count(o.committed)
+                        });
                     });
                     r.col(|ui| {
                         ui.label(fmt_count(o.start_offset));
@@ -361,11 +467,19 @@ impl GroupPage {
                     });
                     r.col(|ui| {
                         let t = RichText::new(fmt_count(o.lag));
-                        ui.label(if o.lag > 0 { t.color(widgets::warn_color(ui)) } else { t });
+                        ui.label(if o.lag > 0 {
+                            t.color(widgets::warn_color(ui))
+                        } else {
+                            t
+                        });
                     });
                     r.col(|ui| {
                         if !o.client_id.is_empty() {
-                            ui.add(egui::Label::new(format!("{} ({})", o.client_id, o.host)).truncate()).on_hover_text(format!("member {}", o.member_id));
+                            ui.add(
+                                egui::Label::new(format!("{} ({})", o.client_id, o.host))
+                                    .truncate(),
+                            )
+                            .on_hover_text(format!("member {}", o.member_id));
                         }
                     });
                 });
@@ -489,7 +603,14 @@ impl GroupPage {
         });
         let name = self.name.clone();
         let n = self.preview.ok().map(|r| r.len()).unwrap_or(0);
-        if self.confirm_reset.show(&cx.egui, "reset", "Reset offsets", &format!("Commit the new offsets of {n} partition(s) for group {name}?"), &name, "Reset offsets") {
+        if self.confirm_reset.show(
+            &cx.egui,
+            "reset",
+            "Reset offsets",
+            &format!("Commit the new offsets of {n} partition(s) for group {name}?"),
+            &name,
+            "Reset offsets",
+        ) {
             match self.req(false) {
                 Ok(r) => {
                     let conn = cx.conn.clone();

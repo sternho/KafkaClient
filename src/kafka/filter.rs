@@ -36,7 +36,14 @@ pub struct Filter {
 
 impl Default for Filter {
     fn default() -> Self {
-        Filter { field: "value".into(), header: String::new(), op: "contains".into(), path: String::new(), value: String::new(), case_sensitive: false }
+        Filter {
+            field: "value".into(),
+            header: String::new(),
+            op: "contains".into(),
+            path: String::new(),
+            value: String::new(),
+            case_sensitive: false,
+        }
     }
 }
 
@@ -61,7 +68,12 @@ pub struct Matcher {
 /// Splits "a.b[0].c" or "$.a.b.0.c" into [a, b, 0, c].
 pub fn split_path(p: &str) -> Vec<String> {
     let p = p.trim().trim_start_matches('$').trim_start_matches('.');
-    p.replace('[', ".").replace(']', "").split('.').filter(|s| !s.is_empty()).map(String::from).collect()
+    p.replace('[', ".")
+        .replace(']', "")
+        .split('.')
+        .filter(|s| !s.is_empty())
+        .map(String::from)
+        .collect()
 }
 
 fn lookup<'a>(mut v: &'a Value, path: &[String]) -> Option<&'a Value> {
@@ -84,7 +96,10 @@ fn json_text(v: &Value) -> String {
 }
 
 pub fn compile(fs: &FilterSet) -> Result<Matcher> {
-    let mut m = Matcher { or: fs.or, filters: vec![] };
+    let mut m = Matcher {
+        or: fs.or,
+        filters: vec![],
+    };
     for (i, f) in fs.filters.iter().enumerate() {
         let mut f = f.clone();
         if f.op.is_empty() {
@@ -93,11 +108,27 @@ pub fn compile(fs: &FilterSet) -> Result<Matcher> {
         if f.field.is_empty() {
             f.field = "value".into();
         }
-        let mut c = Compiled { value: if f.case_sensitive { f.value.clone() } else { f.value.to_lowercase() }, re: None, path: vec![], f };
+        let mut c = Compiled {
+            value: if f.case_sensitive {
+                f.value.clone()
+            } else {
+                f.value.to_lowercase()
+            },
+            re: None,
+            path: vec![],
+            f,
+        };
         match c.f.op.as_str() {
             "regex" | "notRegex" => {
-                let expr = if c.f.case_sensitive { c.f.value.clone() } else { format!("(?i){}", c.f.value) };
-                c.re = Some(Regex::new(&expr).map_err(|e| anyhow::anyhow!("filter {}: invalid regex: {e}", i + 1))?);
+                let expr = if c.f.case_sensitive {
+                    c.f.value.clone()
+                } else {
+                    format!("(?i){}", c.f.value)
+                };
+                c.re = Some(
+                    Regex::new(&expr)
+                        .map_err(|e| anyhow::anyhow!("filter {}: invalid regex: {e}", i + 1))?,
+                );
             }
             "jsonEquals" | "jsonContains" => {
                 if c.f.path.trim().is_empty() {
@@ -126,11 +157,20 @@ pub struct Candidate<'a> {
 
 impl<'a> Candidate<'a> {
     pub fn new(key: &'a Decoded, value: &'a Decoded, headers: &'a [(String, String)]) -> Self {
-        Candidate { key, value, headers, json: None }
+        Candidate {
+            key,
+            value,
+            headers,
+            json: None,
+        }
     }
     fn json(&mut self) -> Option<&Value> {
         if self.json.is_none() {
-            let v = if self.value.null { None } else { serde_json::from_str(&self.value.text).ok() };
+            let v = if self.value.null {
+                None
+            } else {
+                serde_json::from_str(&self.value.text).ok()
+            };
             self.json = Some(v);
         }
         self.json.as_ref().unwrap().as_ref()
@@ -190,7 +230,9 @@ impl Compiled {
         match self.f.op.as_str() {
             "exists" | "notExists" => {
                 let found = if self.f.field == "header" {
-                    c.headers.iter().any(|(k, _)| self.f.header.is_empty() || *k == self.f.header)
+                    c.headers
+                        .iter()
+                        .any(|(k, _)| self.f.header.is_empty() || *k == self.f.header)
                 } else {
                     !self.texts(c).is_empty()
                 };
@@ -235,7 +277,10 @@ impl Matcher {
         if self.or && self.filters.len() > 1 {
             return None;
         }
-        self.filters.iter().find(|f| f.f.field == "key" && f.f.op == "equals" && f.f.case_sensitive).map(|f| f.f.value.clone())
+        self.filters
+            .iter()
+            .find(|f| f.f.field == "key" && f.f.op == "equals" && f.f.case_sensitive)
+            .map(|f| f.f.value.clone())
     }
 }
 
@@ -247,28 +292,94 @@ mod tests {
     fn run(fs: FilterSet, key: &str, value: &str, headers: &[(&str, &str)]) -> bool {
         let k = decode(Some(key.as_bytes()), "auto");
         let v = decode(Some(value.as_bytes()), "auto");
-        let h: Vec<(String, String)> = headers.iter().map(|(a, b)| (a.to_string(), b.to_string())).collect();
-        compile(&fs).unwrap().matches(&mut Candidate::new(&k, &v, &h))
+        let h: Vec<(String, String)> = headers
+            .iter()
+            .map(|(a, b)| (a.to_string(), b.to_string()))
+            .collect();
+        compile(&fs)
+            .unwrap()
+            .matches(&mut Candidate::new(&k, &v, &h))
     }
 
     fn f(field: &str, op: &str, value: &str) -> Filter {
-        Filter { field: field.into(), op: op.into(), value: value.into(), ..Default::default() }
+        Filter {
+            field: field.into(),
+            op: op.into(),
+            value: value.into(),
+            ..Default::default()
+        }
     }
 
     #[test]
     fn ops() {
-        let one = |x: Filter| FilterSet { or: false, filters: vec![x] };
-        assert!(run(one(f("value", "contains", "WORLD")), "k", "hello world", &[]));
-        assert!(!run(one(Filter { case_sensitive: true, ..f("value", "contains", "WORLD") }), "k", "hello world", &[]));
+        let one = |x: Filter| FilterSet {
+            or: false,
+            filters: vec![x],
+        };
+        assert!(run(
+            one(f("value", "contains", "WORLD")),
+            "k",
+            "hello world",
+            &[]
+        ));
+        assert!(!run(
+            one(Filter {
+                case_sensitive: true,
+                ..f("value", "contains", "WORLD")
+            }),
+            "k",
+            "hello world",
+            &[]
+        ));
         assert!(run(one(f("key", "equals", "k1")), "k1", "v", &[]));
         assert!(run(one(f("value", "notContains", "zzz")), "k", "v", &[]));
         assert!(run(one(f("value", "regex", "^h.l+o")), "k", "hello", &[]));
-        assert!(run(one(Filter { path: "user.id".into(), ..f("value", "jsonEquals", "42") }), "k", r#"{"user":{"id":42}}"#, &[]));
-        assert!(run(one(Filter { path: "items[1].n".into(), ..f("value", "jsonContains", "b") }), "k", r#"{"items":[{"n":"a"},{"n":"abc"}]}"#, &[]));
-        assert!(run(one(Filter { header: "trace".into(), ..f("header", "exists", "") }), "k", "v", &[("trace", "1")]));
-        assert!(run(one(Filter { header: "trace".into(), ..f("header", "notExists", "") }), "k", "v", &[("x", "1")]));
-        assert!(run(one(f("any", "contains", "trace")), "k", "v", &[("trace", "1")]));
-        let or = FilterSet { or: true, filters: vec![f("key", "equals", "a"), f("key", "equals", "b")] };
+        assert!(run(
+            one(Filter {
+                path: "user.id".into(),
+                ..f("value", "jsonEquals", "42")
+            }),
+            "k",
+            r#"{"user":{"id":42}}"#,
+            &[]
+        ));
+        assert!(run(
+            one(Filter {
+                path: "items[1].n".into(),
+                ..f("value", "jsonContains", "b")
+            }),
+            "k",
+            r#"{"items":[{"n":"a"},{"n":"abc"}]}"#,
+            &[]
+        ));
+        assert!(run(
+            one(Filter {
+                header: "trace".into(),
+                ..f("header", "exists", "")
+            }),
+            "k",
+            "v",
+            &[("trace", "1")]
+        ));
+        assert!(run(
+            one(Filter {
+                header: "trace".into(),
+                ..f("header", "notExists", "")
+            }),
+            "k",
+            "v",
+            &[("x", "1")]
+        ));
+        assert!(run(
+            one(f("any", "contains", "trace")),
+            "k",
+            "v",
+            &[("trace", "1")]
+        ));
+        let or = FilterSet {
+            or: true,
+            filters: vec![f("key", "equals", "a"), f("key", "equals", "b")],
+        };
         assert!(run(or.clone(), "b", "v", &[]));
         let and = FilterSet { or: false, ..or };
         assert!(!run(and, "b", "v", &[]));
@@ -278,7 +389,13 @@ mod tests {
 
     #[test]
     fn exact_key() {
-        let fs = FilterSet { or: false, filters: vec![Filter { case_sensitive: true, ..f("key", "equals", "k") }] };
+        let fs = FilterSet {
+            or: false,
+            filters: vec![Filter {
+                case_sensitive: true,
+                ..f("key", "equals", "k")
+            }],
+        };
         assert_eq!(compile(&fs).unwrap().exact_key().as_deref(), Some("k"));
         assert_eq!(split_path("$.a.b[0].c"), vec!["a", "b", "0", "c"]);
     }

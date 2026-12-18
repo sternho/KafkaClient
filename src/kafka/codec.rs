@@ -17,8 +17,12 @@ pub const FMT_NULL: &str = "null";
 /// The Schema Registry (Confluent wire format).
 pub const FMT_SCHEMA: &str = "schema";
 
-pub const DISPLAY_FORMATS: [&str; 8] = [FMT_AUTO, FMT_SCHEMA, FMT_STRING, FMT_JSON, FMT_HEX, FMT_BASE64, FMT_INT32, FMT_INT64];
-pub const PRODUCE_FORMATS: [&str; 8] = [FMT_STRING, FMT_JSON, FMT_SCHEMA, FMT_HEX, FMT_BASE64, FMT_INT32, FMT_INT64, FMT_NULL];
+pub const DISPLAY_FORMATS: [&str; 8] = [
+    FMT_AUTO, FMT_SCHEMA, FMT_STRING, FMT_JSON, FMT_HEX, FMT_BASE64, FMT_INT32, FMT_INT64,
+];
+pub const PRODUCE_FORMATS: [&str; 8] = [
+    FMT_STRING, FMT_JSON, FMT_SCHEMA, FMT_HEX, FMT_BASE64, FMT_INT32, FMT_INT64, FMT_NULL,
+];
 
 /// A key or value rendered as text.
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -37,7 +41,8 @@ pub struct Decoded {
 }
 
 fn printable(s: &str) -> bool {
-    s.chars().all(|c| c != '\u{FFFD}' && (!c.is_control() || c.is_whitespace()))
+    s.chars()
+        .all(|c| c != '\u{FFFD}' && (!c.is_control() || c.is_whitespace()))
 }
 
 /// Magic byte 0 + 4-byte big-endian schema id.
@@ -52,29 +57,49 @@ pub fn split_wire(b: &[u8]) -> Option<(u32, &[u8])> {
 /// Renders raw bytes in the requested format.
 pub fn decode(b: Option<&[u8]>, format: &str) -> Decoded {
     let Some(b) = b else {
-        return Decoded { null: true, format: FMT_NULL, ..Default::default() };
+        return Decoded {
+            null: true,
+            format: FMT_NULL,
+            ..Default::default()
+        };
     };
-    let d = |text: String, format: &'static str| Decoded { text, format, ..Default::default() };
+    let d = |text: String, format: &'static str| Decoded {
+        text,
+        format,
+        ..Default::default()
+    };
     match format {
         "" | FMT_AUTO => {
             if let Ok(s) = std::str::from_utf8(b)
                 && printable(s)
             {
                 let t = s.trim_start();
-                if (t.starts_with('{') || t.starts_with('[')) && serde_json::from_str::<serde::de::IgnoredAny>(s).is_ok() {
+                if (t.starts_with('{') || t.starts_with('['))
+                    && serde_json::from_str::<serde::de::IgnoredAny>(s).is_ok()
+                {
                     return d(s.to_string(), FMT_JSON);
                 }
                 return d(s.to_string(), FMT_STRING);
             }
             if let Some((id, rest)) = split_wire(b) {
-                return Decoded { text: hex::encode(rest), format: FMT_HEX, schema_id: Some(id), ..Default::default() };
+                return Decoded {
+                    text: hex::encode(rest),
+                    format: FMT_HEX,
+                    schema_id: Some(id),
+                    ..Default::default()
+                };
             }
             d(hex::encode(b), FMT_HEX)
         }
         FMT_STRING => d(String::from_utf8_lossy(b).into_owned(), FMT_STRING),
         FMT_JSON => {
             if serde_json::from_slice::<serde::de::IgnoredAny>(b).is_err() {
-                return Decoded { text: String::from_utf8_lossy(b).into_owned(), format: FMT_STRING, error: "not valid JSON".into(), ..Default::default() };
+                return Decoded {
+                    text: String::from_utf8_lossy(b).into_owned(),
+                    format: FMT_STRING,
+                    error: "not valid JSON".into(),
+                    ..Default::default()
+                };
             }
             d(String::from_utf8_lossy(b).into_owned(), FMT_JSON)
         }
@@ -82,13 +107,28 @@ pub fn decode(b: Option<&[u8]>, format: &str) -> Decoded {
         FMT_BASE64 => d(B64.encode(b), FMT_BASE64),
         FMT_INT32 => match <[u8; 4]>::try_from(b) {
             Ok(a) => d(i32::from_be_bytes(a).to_string(), FMT_INT32),
-            Err(_) => Decoded { text: hex::encode(b), format: FMT_HEX, error: format!("expected 4 bytes for int32, got {}", b.len()), ..Default::default() },
+            Err(_) => Decoded {
+                text: hex::encode(b),
+                format: FMT_HEX,
+                error: format!("expected 4 bytes for int32, got {}", b.len()),
+                ..Default::default()
+            },
         },
         FMT_INT64 => match <[u8; 8]>::try_from(b) {
             Ok(a) => d(i64::from_be_bytes(a).to_string(), FMT_INT64),
-            Err(_) => Decoded { text: hex::encode(b), format: FMT_HEX, error: format!("expected 8 bytes for int64, got {}", b.len()), ..Default::default() },
+            Err(_) => Decoded {
+                text: hex::encode(b),
+                format: FMT_HEX,
+                error: format!("expected 8 bytes for int64, got {}", b.len()),
+                ..Default::default()
+            },
         },
-        other => Decoded { text: hex::encode(b), format: FMT_HEX, error: format!("unknown format {other}"), ..Default::default() },
+        other => Decoded {
+            text: hex::encode(b),
+            format: FMT_HEX,
+            error: format!("unknown format {other}"),
+            ..Default::default()
+        },
     }
 }
 
@@ -99,13 +139,27 @@ pub fn encode(s: Option<&str>, format: &str) -> Result<Option<Vec<u8>>> {
         FMT_NULL => return Ok(None),
         "" | FMT_STRING | FMT_AUTO => s.as_bytes().to_vec(),
         FMT_JSON => {
-            serde_json::from_str::<serde::de::IgnoredAny>(s).map_err(|e| anyhow!("not valid JSON: {e}"))?;
+            serde_json::from_str::<serde::de::IgnoredAny>(s)
+                .map_err(|e| anyhow!("not valid JSON: {e}"))?;
             s.as_bytes().to_vec()
         }
-        FMT_HEX => hex::decode(s.split_whitespace().collect::<String>()).map_err(|e| anyhow!("invalid hex: {e}"))?,
-        FMT_BASE64 => B64.decode(s.trim()).map_err(|e| anyhow!("invalid base64: {e}"))?,
-        FMT_INT32 => s.trim().parse::<i32>().map_err(|e| anyhow!("int32: {e}"))?.to_be_bytes().to_vec(),
-        FMT_INT64 => s.trim().parse::<i64>().map_err(|e| anyhow!("int64: {e}"))?.to_be_bytes().to_vec(),
+        FMT_HEX => hex::decode(s.split_whitespace().collect::<String>())
+            .map_err(|e| anyhow!("invalid hex: {e}"))?,
+        FMT_BASE64 => B64
+            .decode(s.trim())
+            .map_err(|e| anyhow!("invalid base64: {e}"))?,
+        FMT_INT32 => s
+            .trim()
+            .parse::<i32>()
+            .map_err(|e| anyhow!("int32: {e}"))?
+            .to_be_bytes()
+            .to_vec(),
+        FMT_INT64 => s
+            .trim()
+            .parse::<i64>()
+            .map_err(|e| anyhow!("int64: {e}"))?
+            .to_be_bytes()
+            .to_vec(),
         other => bail!("unknown format {other:?}"),
     }))
 }
@@ -162,7 +216,10 @@ mod tests {
     fn auto() {
         assert_eq!(decode(Some(b"{\"a\":1}"), FMT_AUTO).format, FMT_JSON);
         assert_eq!(decode(Some(b"hello"), FMT_AUTO).format, FMT_STRING);
-        assert_eq!(decode(Some(&[0, 0, 0, 0, 7, 1, 2]), FMT_AUTO).schema_id, Some(7));
+        assert_eq!(
+            decode(Some(&[0, 0, 0, 0, 7, 1, 2]), FMT_AUTO).schema_id,
+            Some(7)
+        );
         assert_eq!(decode(Some(&[0xff, 0x01]), FMT_AUTO).text, "ff01");
         assert!(decode(None, FMT_AUTO).null);
     }
@@ -174,7 +231,10 @@ mod tests {
         let b = encode(Some("123456789012"), FMT_INT64).unwrap().unwrap();
         assert_eq!(decode(Some(&b), FMT_INT64).text, "123456789012");
         assert!(encode(Some("{x"), FMT_JSON).is_err());
-        assert_eq!(encode(Some("de ad"), FMT_HEX).unwrap().unwrap(), vec![0xde, 0xad]);
+        assert_eq!(
+            encode(Some("de ad"), FMT_HEX).unwrap().unwrap(),
+            vec![0xde, 0xad]
+        );
         assert_eq!(encode(Some("x"), FMT_NULL).unwrap(), None);
     }
 }

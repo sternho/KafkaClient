@@ -9,7 +9,9 @@ use indexmap::IndexMap;
 use kafka_protocol::messages::ProduceRequest;
 use kafka_protocol::messages::produce_request::{PartitionProduceData, TopicProduceData};
 use kafka_protocol::protocol::StrBytes;
-use kafka_protocol::records::{Compression, Record, RecordBatchEncoder, RecordEncodeOptions, TimestampType};
+use kafka_protocol::records::{
+    Compression, Record, RecordBatchEncoder, RecordEncodeOptions, TimestampType,
+};
 
 use super::Conn;
 use super::client::tname;
@@ -51,7 +53,14 @@ pub fn uuid4() -> String {
     b[6] = (b[6] & 0x0f) | 0x40;
     b[8] = (b[8] & 0x3f) | 0x80;
     let h = hex::encode(b);
-    format!("{}-{}-{}-{}-{}", &h[0..8], &h[8..12], &h[12..16], &h[16..20], &h[20..32])
+    format!(
+        "{}-{}-{}-{}-{}",
+        &h[0..8],
+        &h[8..12],
+        &h[12..16],
+        &h[16..20],
+        &h[20..32]
+    )
 }
 
 pub fn interpolate(s: &str, i: usize) -> String {
@@ -62,9 +71,16 @@ pub fn interpolate(s: &str, i: usize) -> String {
     while out.contains("{{uuid}}") {
         out = out.replacen("{{uuid}}", &uuid4(), 1);
     }
-    out = out.replace("{{now}}", &chrono::Utc::now().timestamp_millis().to_string());
+    out = out.replace(
+        "{{now}}",
+        &chrono::Utc::now().timestamp_millis().to_string(),
+    );
     while out.contains("{{random}}") {
-        out = out.replacen("{{random}}", &rand::random_range(0..1_000_000u32).to_string(), 1);
+        out = out.replacen(
+            "{{random}}",
+            &rand::random_range(0..1_000_000u32).to_string(),
+            1,
+        );
     }
     out
 }
@@ -80,8 +96,17 @@ impl Conn {
             return Ok(Box::new(move |s| codec::encode(s, &f)));
         }
         let reg = self.registry()?;
-        let sref = sref.filter(|r| !r.subject.is_empty()).ok_or_else(|| anyhow!("choose a Schema Registry subject"))?;
-        let sv = reg.subject_version(&sref.subject, if sref.version.is_empty() { "latest" } else { &sref.version })?;
+        let sref = sref
+            .filter(|r| !r.subject.is_empty())
+            .ok_or_else(|| anyhow!("choose a Schema Registry subject"))?;
+        let sv = reg.subject_version(
+            &sref.subject,
+            if sref.version.is_empty() {
+                "latest"
+            } else {
+                &sref.version
+            },
+        )?;
         let subject = sref.subject.clone();
         let message = sref.message.clone();
         Ok(Box::new(move |s| match s {
@@ -106,16 +131,29 @@ impl Conn {
         if r.partition >= 0 && r.partition as usize >= n {
             bail!("partition {} does not exist (topic has {n})", r.partition);
         }
-        let leaders: BTreeMap<i32, i32> = parts.iter().map(|p| (p.partition_index, p.leader_id.0)).collect();
-        let key_enc = self.encoder(&r.key_format, r.key_schema.as_ref()).map_err(|e| anyhow!("key: {e:#}"))?;
-        let val_enc = self.encoder(&r.value_format, r.value_schema.as_ref()).map_err(|e| anyhow!("value: {e:#}"))?;
+        let leaders: BTreeMap<i32, i32> = parts
+            .iter()
+            .map(|p| (p.partition_index, p.leader_id.0))
+            .collect();
+        let key_enc = self
+            .encoder(&r.key_format, r.key_schema.as_ref())
+            .map_err(|e| anyhow!("key: {e:#}"))?;
+        let val_enc = self
+            .encoder(&r.value_format, r.value_schema.as_ref())
+            .map_err(|e| anyhow!("value: {e:#}"))?;
 
         let mut by_part: BTreeMap<i32, Vec<Record>> = BTreeMap::new();
         let mut order: Vec<(i32, usize)> = vec![];
         let rr_start: usize = rand::random_range(0..n);
         for i in 0..count {
             let sub = |s: &Option<String>| -> Option<String> {
-                s.as_ref().map(|v| if r.interpolate { interpolate(v, i) } else { v.clone() })
+                s.as_ref().map(|v| {
+                    if r.interpolate {
+                        interpolate(v, i)
+                    } else {
+                        v.clone()
+                    }
+                })
             };
             let key = key_enc(sub(&r.key).as_deref()).map_err(|e| anyhow!("key: {e:#}"))?;
             let value = val_enc(sub(&r.value).as_deref()).map_err(|e| anyhow!("value: {e:#}"))?;
@@ -131,8 +169,15 @@ impl Conn {
                 if k.is_empty() {
                     continue;
                 }
-                let v = if r.interpolate { interpolate(v, i) } else { v.clone() };
-                headers.insert(StrBytes::from_string(k.clone()), Some(Bytes::from(v.into_bytes())));
+                let v = if r.interpolate {
+                    interpolate(v, i)
+                } else {
+                    v.clone()
+                };
+                headers.insert(
+                    StrBytes::from_string(k.clone()),
+                    Some(Bytes::from(v.into_bytes())),
+                );
             }
             let list = by_part.entry(p).or_default();
             order.push((p, list.len()));
@@ -157,7 +202,9 @@ impl Conn {
         let mut base: BTreeMap<i32, Vec<i64>> = BTreeMap::new(); // per partition: base offset of each chunk
         const CHUNK: usize = 500;
         for (p, recs) in &by_part {
-            let leader = *leaders.get(p).ok_or_else(|| anyhow!("partition {p}: no leader"))?;
+            let leader = *leaders
+                .get(p)
+                .ok_or_else(|| anyhow!("partition {p}: no leader"))?;
             if leader < 0 {
                 bail!("partition {p} has no leader right now");
             }
@@ -171,17 +218,37 @@ impl Conn {
                     rec.sequence = j as i32 - 1;
                 }
                 let mut buf = BytesMut::new();
-                RecordBatchEncoder::encode(&mut buf, recs.iter(), &RecordEncodeOptions { version: 2, compression: Compression::None })?;
-                let req = ProduceRequest::default().with_acks(-1).with_timeout_ms(30_000).with_topic_data(vec![
-                    TopicProduceData::default()
-                        .with_name(tname(topic))
-                        .with_partition_data(vec![PartitionProduceData::default().with_index(*p).with_records(Some(buf.freeze()))]),
-                ]);
-                let resp = self.client.with_broker(leader, false, |c| c.send(&req, 12))?;
+                RecordBatchEncoder::encode(
+                    &mut buf,
+                    recs.iter(),
+                    &RecordEncodeOptions {
+                        version: 2,
+                        compression: Compression::None,
+                    },
+                )?;
+                let req = ProduceRequest::default()
+                    .with_acks(-1)
+                    .with_timeout_ms(30_000)
+                    .with_topic_data(vec![
+                        TopicProduceData::default()
+                            .with_name(tname(topic))
+                            .with_partition_data(vec![
+                                PartitionProduceData::default()
+                                    .with_index(*p)
+                                    .with_records(Some(buf.freeze())),
+                            ]),
+                    ]);
+                let resp = self
+                    .client
+                    .with_broker(leader, false, |c| c.send(&req, 12))?;
                 for t in resp.responses {
                     for pr in t.partition_responses {
                         if pr.error_code != 0 {
-                            let msg = pr.error_message.as_ref().map(|s| format!(": {}", s.as_str())).unwrap_or_default();
+                            let msg = pr
+                                .error_message
+                                .as_ref()
+                                .map(|s| format!(": {}", s.as_str()))
+                                .unwrap_or_default();
                             bail!("partition {}: {}{msg}", pr.index, kerr(pr.error_code));
                         }
                         base.entry(pr.index).or_default().push(pr.base_offset);
@@ -189,10 +256,19 @@ impl Conn {
                 }
             }
         }
-        let mut res = ProduceResult { count, elapsed_ms: start.elapsed().as_millis(), records: vec![] };
+        let mut res = ProduceResult {
+            count,
+            elapsed_ms: start.elapsed().as_millis(),
+            records: vec![],
+        };
         for (p, idx) in order.into_iter().take(100) {
-            let b = base.get(&p).and_then(|v| v.get(idx / CHUNK)).copied().unwrap_or(-1);
-            res.records.push((p, if b >= 0 { b + (idx % CHUNK) as i64 } else { -1 }));
+            let b = base
+                .get(&p)
+                .and_then(|v| v.get(idx / CHUNK))
+                .copied()
+                .unwrap_or(-1);
+            res.records
+                .push((p, if b >= 0 { b + (idx % CHUNK) as i64 } else { -1 }));
         }
         Ok(res)
     }

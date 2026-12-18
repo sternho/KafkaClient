@@ -10,7 +10,8 @@ use std::time::{Duration, Instant};
 use anyhow::{Context, Result, anyhow, bail};
 use bytes::{BufMut, Bytes, BytesMut};
 use kafka_protocol::messages::{
-    ApiKey, ApiVersionsRequest, RequestHeader, ResponseHeader, SaslAuthenticateRequest, SaslHandshakeRequest,
+    ApiKey, ApiVersionsRequest, RequestHeader, ResponseHeader, SaslAuthenticateRequest,
+    SaslHandshakeRequest,
 };
 use kafka_protocol::protocol::{Decodable, Encodable, HeaderVersion, Request, StrBytes};
 use rustls::{ClientConfig, ClientConnection, StreamOwned};
@@ -73,13 +74,19 @@ impl Write for Stream {
 pub fn split_host_port(addr: &str) -> Result<(String, u16)> {
     let addr = addr.trim();
     let (host, port) = if let Some(rest) = addr.strip_prefix('[') {
-        let (h, p) = rest.split_once("]:").ok_or_else(|| anyhow!("invalid address {addr:?}"))?;
+        let (h, p) = rest
+            .split_once("]:")
+            .ok_or_else(|| anyhow!("invalid address {addr:?}"))?;
         (h.to_string(), p)
     } else {
-        let (h, p) = addr.rsplit_once(':').ok_or_else(|| anyhow!("address {addr:?} needs a port, e.g. {addr}:9092"))?;
+        let (h, p) = addr
+            .rsplit_once(':')
+            .ok_or_else(|| anyhow!("address {addr:?} needs a port, e.g. {addr}:9092"))?;
         (h.to_string(), p)
     };
-    let port: u16 = port.parse().map_err(|_| anyhow!("invalid port in {addr:?}"))?;
+    let port: u16 = port
+        .parse()
+        .map_err(|_| anyhow!("invalid port in {addr:?}"))?;
     if host.is_empty() {
         bail!("invalid address {addr:?}");
     }
@@ -120,7 +127,9 @@ impl BrokerConn {
         let tcp = match tcp {
             Some(t) => t,
             None => {
-                let e = last_err.map(|e| e.to_string()).unwrap_or_else(|| "no addresses".into());
+                let e = last_err
+                    .map(|e| e.to_string())
+                    .unwrap_or_else(|| "no addresses".into());
                 bail!("connect {addr}: {e}");
             }
         };
@@ -134,7 +143,9 @@ impl BrokerConn {
                 let mut st = StreamOwned::new(conn, tcp);
                 // Complete the handshake now so certificate errors are clear.
                 while st.conn.is_handshaking() {
-                    st.conn.complete_io(&mut st.sock).map_err(|e| tls_error(addr, e))?;
+                    st.conn
+                        .complete_io(&mut st.sock)
+                        .map_err(|e| tls_error(addr, e))?;
                 }
                 Stream::Tls(Box::new(st))
             }
@@ -149,9 +160,11 @@ impl BrokerConn {
             broken: false,
             client_id: StrBytes::from_string(s.client_id.clone()),
         };
-        c.api_versions(s).with_context(|| format!("broker {addr}"))?;
+        c.api_versions(s)
+            .with_context(|| format!("broker {addr}"))?;
         if let Some(m) = &s.sasl {
-            c.authenticate(m.as_ref(), &host, s).with_context(|| format!("SASL authentication with {addr}"))?;
+            c.authenticate(m.as_ref(), &host, s)
+                .with_context(|| format!("SASL authentication with {addr}"))?;
         }
         Ok(c)
     }
@@ -163,12 +176,16 @@ impl BrokerConn {
     /// Chooses the highest version both sides support, capped at `cap`.
     pub fn version<R: Request>(&self, cap: i16) -> Result<i16> {
         let ours = R::VERSIONS;
-        let (bmin, bmax) = self.versions.get(&R::KEY).copied().ok_or_else(|| {
-            anyhow!("the broker does not support the {} API", api_name(R::KEY))
-        })?;
+        let (bmin, bmax) =
+            self.versions.get(&R::KEY).copied().ok_or_else(|| {
+                anyhow!("the broker does not support the {} API", api_name(R::KEY))
+            })?;
         let v = bmax.min(ours.max).min(cap);
         if v < bmin.max(ours.min) {
-            bail!("the broker's {} API versions ({bmin}-{bmax}) are not supported", api_name(R::KEY));
+            bail!(
+                "the broker's {} API versions ({bmin}-{bmax}) are not supported",
+                api_name(R::KEY)
+            );
         }
         Ok(v)
     }
@@ -181,11 +198,10 @@ impl BrokerConn {
 
     pub fn send_version<R: Request>(&mut self, req: &R, version: i16) -> Result<R::Response> {
         let mut body = self.roundtrip::<R>(req, version)?;
-        R::Response::decode(&mut body, version)
-            .map_err(|e| {
-                self.broken = true;
-                anyhow!("decode {} response: {e}", api_name(R::KEY))
-            })
+        R::Response::decode(&mut body, version).map_err(|e| {
+            self.broken = true;
+            anyhow!("decode {} response: {e}", api_name(R::KEY))
+        })
     }
 
     /// Changes the socket read timeout (e.g. for a long-poll fetch).
@@ -203,7 +219,9 @@ impl BrokerConn {
             .with_request_api_version(version)
             .with_correlation_id(corr)
             .with_client_id(Some(self.client_id.clone()));
-        let hv = ApiKey::try_from(R::KEY).map_err(|_| anyhow!("unknown api key"))?.request_header_version(version);
+        let hv = ApiKey::try_from(R::KEY)
+            .map_err(|_| anyhow!("unknown api key"))?
+            .request_header_version(version);
         header.encode(&mut buf, hv)?;
         req.encode(&mut buf, version)?;
         let len = (buf.len() - 4) as i32;
@@ -216,29 +234,43 @@ impl BrokerConn {
                 return Err(e);
             }
         };
-        let rh = ResponseHeader::decode(&mut resp, R::Response::header_version(version)).map_err(|e| {
-            self.broken = true;
-            anyhow!("decode response header: {e}")
-        })?;
+        let rh = ResponseHeader::decode(&mut resp, R::Response::header_version(version)).map_err(
+            |e| {
+                self.broken = true;
+                anyhow!("decode response header: {e}")
+            },
+        )?;
         if rh.correlation_id != corr {
             self.broken = true;
-            bail!("correlation id mismatch (got {}, want {corr})", rh.correlation_id);
+            bail!(
+                "correlation id mismatch (got {}, want {corr})",
+                rh.correlation_id
+            );
         }
         self.last_used = Instant::now();
         Ok(resp)
     }
 
     fn write_read(&mut self, frame: &[u8]) -> Result<Bytes> {
-        self.stream.write_all(frame).map_err(|e| io_error(&self.addr, e))?;
+        self.stream
+            .write_all(frame)
+            .map_err(|e| io_error(&self.addr, e))?;
         self.stream.flush().map_err(|e| io_error(&self.addr, e))?;
         let mut size = [0u8; 4];
-        self.stream.read_exact(&mut size).map_err(|e| io_error(&self.addr, e))?;
+        self.stream
+            .read_exact(&mut size)
+            .map_err(|e| io_error(&self.addr, e))?;
         let n = i32::from_be_bytes(size);
         if !(0..=256 << 20).contains(&n) {
-            bail!("invalid response size {n} from {} (is the security protocol right?)", self.addr);
+            bail!(
+                "invalid response size {n} from {} (is the security protocol right?)",
+                self.addr
+            );
         }
         let mut data = vec![0u8; n as usize];
-        self.stream.read_exact(&mut data).map_err(|e| io_error(&self.addr, e))?;
+        self.stream
+            .read_exact(&mut data)
+            .map_err(|e| io_error(&self.addr, e))?;
         Ok(Bytes::from(data))
     }
 
@@ -253,25 +285,43 @@ impl BrokerConn {
             _ => {
                 // An old broker answers with a v0 response.
                 let mut b = raw;
-                let r = kafka_protocol::messages::ApiVersionsResponse::decode(&mut b, 0)
-                    .map_err(|e| anyhow!("unexpected ApiVersions response ({e}); is the security protocol right?"))?;
+                let r = kafka_protocol::messages::ApiVersionsResponse::decode(&mut b, 0).map_err(
+                    |e| {
+                        anyhow!(
+                            "unexpected ApiVersions response ({e}); is the security protocol right?"
+                        )
+                    },
+                )?;
                 if r.error_code != 0 && r.api_keys.is_empty() {
                     bail!("ApiVersions failed: {}", kerr(r.error_code));
                 }
                 r
             }
         };
-        self.versions = resp.api_keys.iter().map(|k| (k.api_key, (k.min_version, k.max_version))).collect();
+        self.versions = resp
+            .api_keys
+            .iter()
+            .map(|k| (k.api_key, (k.min_version, k.max_version)))
+            .collect();
         Ok(())
     }
 
     fn authenticate(&mut self, m: &dyn Mechanism, host: &str, _s: &Settings) -> Result<()> {
-        let hs = SaslHandshakeRequest::default().with_mechanism(StrBytes::from_string(m.name().to_string()));
+        let hs = SaslHandshakeRequest::default()
+            .with_mechanism(StrBytes::from_string(m.name().to_string()));
         let hv = self.version::<SaslHandshakeRequest>(1)?;
         let resp = self.send_version(&hs, hv)?;
         if resp.error_code != 0 {
-            let offered: Vec<_> = resp.mechanisms.iter().map(|s| s.as_str().to_string()).collect();
-            bail!("the broker does not accept {} (it offers: {})", m.name(), offered.join(", "));
+            let offered: Vec<_> = resp
+                .mechanisms
+                .iter()
+                .map(|s| s.as_str().to_string())
+                .collect();
+            bail!(
+                "the broker does not accept {} (it offers: {})",
+                m.name(),
+                offered.join(", ")
+            );
         }
         let mut session = m.start(host)?;
         let mut msg = session.first()?;
@@ -280,8 +330,20 @@ impl BrokerConn {
             let req = SaslAuthenticateRequest::default().with_auth_bytes(Bytes::from(msg));
             let r = self.send_version(&req, av)?;
             if r.error_code != 0 {
-                let detail = r.error_message.as_ref().map(|s| s.as_str().to_string()).unwrap_or_default();
-                bail!("{}{}", kerr(r.error_code), if detail.is_empty() { String::new() } else { format!(": {detail}") });
+                let detail = r
+                    .error_message
+                    .as_ref()
+                    .map(|s| s.as_str().to_string())
+                    .unwrap_or_default();
+                bail!(
+                    "{}{}",
+                    kerr(r.error_code),
+                    if detail.is_empty() {
+                        String::new()
+                    } else {
+                        format!(": {detail}")
+                    }
+                );
             }
             if r.session_lifetime_ms > 0 {
                 let ms = (r.session_lifetime_ms as f64 * 0.85) as u64;
@@ -310,15 +372,20 @@ fn io_error(addr: &str, e: std::io::Error) -> anyhow::Error {
 fn tls_error(addr: &str, e: std::io::Error) -> anyhow::Error {
     let msg = e.to_string();
     if msg.contains("UnknownIssuer") || msg.contains("certificate") {
-        anyhow!("{addr}: TLS: {msg} (TLS certificate not trusted: set the CA certificate, or enable skip verify for testing)")
+        anyhow!(
+            "{addr}: TLS: {msg} (TLS certificate not trusted: set the CA certificate, or enable skip verify for testing)"
+        )
     } else if msg.contains("InvalidContentType") || msg.contains("corrupt message") {
-        anyhow!("{addr}: TLS handshake failed: {msg} (the listener may not use TLS: try PLAINTEXT or SASL_PLAINTEXT)")
+        anyhow!(
+            "{addr}: TLS handshake failed: {msg} (the listener may not use TLS: try PLAINTEXT or SASL_PLAINTEXT)"
+        )
     } else {
         anyhow!("{addr}: TLS: {msg}")
     }
 }
 
 pub fn api_name(key: i16) -> String {
-    ApiKey::try_from(key).map(|k| format!("{k:?}")).unwrap_or_else(|_| format!("api {key}"))
+    ApiKey::try_from(key)
+        .map(|k| format!("{k:?}"))
+        .unwrap_or_else(|_| format!("api {key}"))
 }
-

@@ -14,14 +14,20 @@ pub struct OverviewPage {
 }
 
 fn stat(ui: &mut Ui, label: &str, value: String, warn: bool) {
-    egui::Frame::group(ui.style()).inner_margin(10.0).show(ui, |ui| {
-        ui.set_min_width(130.0);
-        ui.vertical(|ui| {
-            widgets::subtle(ui, label);
-            let t = RichText::new(value).size(22.0).strong();
-            ui.label(if warn { t.color(widgets::warn_color(ui)) } else { t });
+    egui::Frame::group(ui.style())
+        .inner_margin(10.0)
+        .show(ui, |ui| {
+            ui.set_min_width(130.0);
+            ui.vertical(|ui| {
+                widgets::subtle(ui, label);
+                let t = RichText::new(value).size(22.0).strong();
+                ui.label(if warn {
+                    t.color(widgets::warn_color(ui))
+                } else {
+                    t
+                });
+            });
         });
-    });
 }
 
 impl OverviewPage {
@@ -32,7 +38,10 @@ impl OverviewPage {
         }
         ui.horizontal(|ui| {
             widgets::heading(ui, "Overview");
-            if ui.add_enabled(!self.data.running(), egui::Button::new("Refresh")).clicked() {
+            if ui
+                .add_enabled(!self.data.running(), egui::Button::new("Refresh"))
+                .clicked()
+            {
                 self.refresh(cx);
             }
             if self.data.running() {
@@ -41,17 +50,46 @@ impl OverviewPage {
         });
         ui.add_space(6.0);
         if let Some(e) = self.data.err() {
-            widgets::error_box(ui, &crate::kafka::friendly_error(&anyhow::anyhow!(e.to_string())));
+            widgets::error_box(
+                ui,
+                &crate::kafka::friendly_error(&anyhow::anyhow!(e.to_string())),
+            );
         }
         let Some(o) = self.data.ok() else { return };
         ui.horizontal_wrapped(|ui| {
             stat(ui, "Brokers", o.brokers.len().to_string(), false);
-            stat(ui, "Kafka version", if o.version.is_empty() { "?".into() } else { o.version.clone() }, false);
+            stat(
+                ui,
+                "Kafka version",
+                if o.version.is_empty() {
+                    "?".into()
+                } else {
+                    o.version.clone()
+                },
+                false,
+            );
             stat(ui, "Topics", fmt_count(o.topics as i64), false);
             stat(ui, "Partitions", fmt_count(o.partitions as i64), false);
-            stat(ui, "Under-replicated", fmt_count(o.under_replicated as i64), o.under_replicated > 0);
-            stat(ui, "Offline partitions", fmt_count(o.offline as i64), o.offline > 0);
-            stat(ui, "Consumer groups", o.consumer_groups.map(|n| fmt_count(n as i64)).unwrap_or_else(|| "?".into()), false);
+            stat(
+                ui,
+                "Under-replicated",
+                fmt_count(o.under_replicated as i64),
+                o.under_replicated > 0,
+            );
+            stat(
+                ui,
+                "Offline partitions",
+                fmt_count(o.offline as i64),
+                o.offline > 0,
+            );
+            stat(
+                ui,
+                "Consumer groups",
+                o.consumer_groups
+                    .map(|n| fmt_count(n as i64))
+                    .unwrap_or_else(|| "?".into()),
+                false,
+            );
         });
         if !o.consumer_groups_error.is_empty() {
             widgets::subtle(ui, format!("Consumer groups: {}", o.consumer_groups_error));
@@ -74,7 +112,9 @@ impl OverviewPage {
             .columns(Column::auto().at_least(90.0), 4)
             .column(Column::remainder())
             .header(22.0, |mut h| {
-                for t in ["ID", "Host", "Rack", "Leaders", "Replicas", "Version", "Role", ""] {
+                for t in [
+                    "ID", "Host", "Rack", "Leaders", "Replicas", "Version", "Role", "",
+                ] {
                     h.col(|ui| {
                         ui.strong(t);
                     });

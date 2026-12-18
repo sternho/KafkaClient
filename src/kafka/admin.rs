@@ -4,9 +4,9 @@ use std::collections::{BTreeMap, HashMap};
 
 use anyhow::{Result, anyhow, bail};
 use kafka_protocol::messages::{
-    ApiKey, CreatePartitionsRequest, CreateTopicsRequest, DeleteRecordsRequest, DeleteTopicsRequest,
-    DescribeConfigsRequest, DescribeLogDirsRequest, IncrementalAlterConfigsRequest, ListGroupsRequest,
-    ListOffsetsRequest, MetadataResponse,
+    ApiKey, CreatePartitionsRequest, CreateTopicsRequest, DeleteRecordsRequest,
+    DeleteTopicsRequest, DescribeConfigsRequest, DescribeLogDirsRequest,
+    IncrementalAlterConfigsRequest, ListGroupsRequest, ListOffsetsRequest, MetadataResponse,
     create_partitions_request::CreatePartitionsTopic,
     create_topics_request::{CreatableTopic, CreatableTopicConfig},
     delete_records_request::{DeleteRecordsPartition, DeleteRecordsTopic},
@@ -177,7 +177,11 @@ impl Conn {
     pub fn overview(&self) -> Result<Overview> {
         let md = self.client.metadata(None)?;
         let mut o = Overview {
-            cluster_id: md.cluster_id.as_ref().map(|s| s.as_str().to_string()).unwrap_or_default(),
+            cluster_id: md
+                .cluster_id
+                .as_ref()
+                .map(|s| s.as_str().to_string())
+                .unwrap_or_default(),
             controller: md.controller_id.0,
             ..Default::default()
         };
@@ -186,13 +190,22 @@ impl Conn {
                 id: b.node_id.0,
                 host: b.host.as_str().to_string(),
                 port: b.port,
-                rack: b.rack.as_ref().map(|s| s.as_str().to_string()).unwrap_or_default(),
+                rack: b
+                    .rack
+                    .as_ref()
+                    .map(|s| s.as_str().to_string())
+                    .unwrap_or_default(),
                 controller: b.node_id.0 == md.controller_id.0,
                 ..Default::default()
             });
         }
         o.brokers.sort_by_key(|b| b.id);
-        let idx: HashMap<i32, usize> = o.brokers.iter().enumerate().map(|(i, b)| (b.id, i)).collect();
+        let idx: HashMap<i32, usize> = o
+            .brokers
+            .iter()
+            .enumerate()
+            .map(|(i, b)| (b.id, i))
+            .collect();
         for t in &md.topics {
             if t.is_internal {
                 o.internal_topics += 1;
@@ -217,7 +230,10 @@ impl Conn {
             }
         }
         for b in o.brokers.iter_mut() {
-            if let Ok(g) = self.client.with_broker(b.id, true, |c| Ok(version_guess(c.all_versions()))) {
+            if let Ok(g) = self
+                .client
+                .with_broker(b.id, true, |c| Ok(version_guess(c.all_versions())))
+            {
                 if o.version.is_empty() {
                     o.version = g.clone();
                 }
@@ -233,12 +249,22 @@ impl Conn {
 
     /// Lists offsets at `ts` (EARLIEST, LATEST or unix millis) for partitions,
     /// asking each partition's leader. Missing entries had errors.
-    pub fn list_offsets(&self, md: &MetadataResponse, parts: &[(String, i32)], ts: i64) -> Result<HashMap<(String, i32), i64>> {
+    pub fn list_offsets(
+        &self,
+        md: &MetadataResponse,
+        parts: &[(String, i32)],
+        ts: i64,
+    ) -> Result<HashMap<(String, i32), i64>> {
         let mut leader: HashMap<(String, i32), i32> = HashMap::new();
         for t in &md.topics {
-            let Some(name) = t.name.as_ref() else { continue };
+            let Some(name) = t.name.as_ref() else {
+                continue;
+            };
             for p in &t.partitions {
-                leader.insert((name.0.as_str().to_string(), p.partition_index), p.leader_id.0);
+                leader.insert(
+                    (name.0.as_str().to_string(), p.partition_index),
+                    p.leader_id.0,
+                );
             }
         }
         let mut by_leader: BTreeMap<i32, BTreeMap<String, Vec<i32>>> = BTreeMap::new();
@@ -246,7 +272,12 @@ impl Conn {
             if let Some(&l) = leader.get(&(t.clone(), *p))
                 && l >= 0
             {
-                by_leader.entry(l).or_default().entry(t.clone()).or_default().push(*p);
+                by_leader
+                    .entry(l)
+                    .or_default()
+                    .entry(t.clone())
+                    .or_default()
+                    .push(*p);
             }
         }
         let mut out = HashMap::new();
@@ -254,14 +285,23 @@ impl Conn {
             let req_topics: Vec<ListOffsetsTopic> = topics
                 .iter()
                 .map(|(t, ps)| {
-                    ListOffsetsTopic::default().with_name(tname(t)).with_partitions(
-                        ps.iter()
-                            .map(|p| ListOffsetsPartition::default().with_partition_index(*p).with_timestamp(ts).with_current_leader_epoch(-1))
-                            .collect(),
-                    )
+                    ListOffsetsTopic::default()
+                        .with_name(tname(t))
+                        .with_partitions(
+                            ps.iter()
+                                .map(|p| {
+                                    ListOffsetsPartition::default()
+                                        .with_partition_index(*p)
+                                        .with_timestamp(ts)
+                                        .with_current_leader_epoch(-1)
+                                })
+                                .collect(),
+                        )
                 })
                 .collect();
-            let req = ListOffsetsRequest::default().with_replica_id((-1).into()).with_topics(req_topics);
+            let req = ListOffsetsRequest::default()
+                .with_replica_id((-1).into())
+                .with_topics(req_topics);
             let resp = match self.client.send_broker(l, &req, 7) {
                 Ok(r) => r,
                 Err(_) => continue, // leave these partitions out
@@ -279,7 +319,11 @@ impl Conn {
 
     /// Per-partition size (largest replica), or None if log dirs cannot be
     /// described (e.g. no permission).
-    pub fn topic_sizes(&self, md: &MetadataResponse, topics: Option<&[String]>) -> Option<HashMap<(String, i32), i64>> {
+    pub fn topic_sizes(
+        &self,
+        md: &MetadataResponse,
+        topics: Option<&[String]>,
+    ) -> Option<HashMap<(String, i32), i64>> {
         let mut out: HashMap<(String, i32), i64> = HashMap::new();
         let req_topics = topics.map(|ts| {
             ts.iter()
@@ -290,14 +334,18 @@ impl Conn {
                         .find(|x| x.name.as_ref().is_some_and(|n| n.0.as_str() == t))
                         .map(|x| x.partitions.iter().map(|p| p.partition_index).collect())
                         .unwrap_or_default();
-                    DescribableLogDirTopic::default().with_topic(tname(t)).with_partitions(parts)
+                    DescribableLogDirTopic::default()
+                        .with_topic(tname(t))
+                        .with_partitions(parts)
                 })
                 .collect::<Vec<_>>()
         });
         let req = DescribeLogDirsRequest::default().with_topics(req_topics);
         let mut any = false;
         for b in &md.brokers {
-            let Ok(resp) = self.client.send_broker(b.node_id.0, &req, 4) else { continue };
+            let Ok(resp) = self.client.send_broker(b.node_id.0, &req, 4) else {
+                continue;
+            };
             if resp.error_code != 0 {
                 continue;
             }
@@ -311,7 +359,9 @@ impl Conn {
                         if p.is_future_key {
                             continue;
                         }
-                        let e = out.entry((t.name.0.as_str().to_string(), p.partition_index)).or_insert(0);
+                        let e = out
+                            .entry((t.name.0.as_str().to_string(), p.partition_index))
+                            .or_insert(0);
                         *e = (*e).max(p.partition_size);
                     }
                 }
@@ -333,7 +383,11 @@ impl Conn {
         let ends = self.list_offsets(&md, &parts, LATEST).unwrap_or_default();
         // Describing log dirs of every partition is the heaviest call here;
         // on big clusters skip it (topic pages still show sizes).
-        let sizes = if parts.len() <= 3000 { self.topic_sizes(&md, None) } else { None };
+        let sizes = if parts.len() <= 3000 {
+            self.topic_sizes(&md, None)
+        } else {
+            None
+        };
         let mut out = vec![];
         for t in &md.topics {
             let Some(n) = t.name.as_ref() else { continue };
@@ -342,7 +396,11 @@ impl Conn {
                 name: name.clone(),
                 internal: t.is_internal,
                 partitions: t.partitions.len(),
-                error: if t.error_code != 0 { kerr(t.error_code) } else { String::new() },
+                error: if t.error_code != 0 {
+                    kerr(t.error_code)
+                } else {
+                    String::new()
+                },
                 size: sizes.as_ref().map(|_| 0),
                 ..Default::default()
             };
@@ -376,11 +434,19 @@ impl Conn {
     pub fn get_topic(&self, topic: &str) -> Result<TopicDetail> {
         let md = self.topic_metadata(topic)?;
         let t = &md.topics[0];
-        let parts: Vec<(String, i32)> = t.partitions.iter().map(|p| (topic.to_string(), p.partition_index)).collect();
+        let parts: Vec<(String, i32)> = t
+            .partitions
+            .iter()
+            .map(|p| (topic.to_string(), p.partition_index))
+            .collect();
         let starts = self.list_offsets(&md, &parts, EARLIEST).unwrap_or_default();
         let ends = self.list_offsets(&md, &parts, LATEST).unwrap_or_default();
         let sizes = self.topic_sizes(&md, Some(&[topic.to_string()]));
-        let mut d = TopicDetail { internal: t.is_internal, size: sizes.as_ref().map(|_| 0), ..Default::default() };
+        let mut d = TopicDetail {
+            internal: t.is_internal,
+            size: sizes.as_ref().map(|_| 0),
+            ..Default::default()
+        };
         let mut ps: Vec<_> = t.partitions.iter().collect();
         ps.sort_by_key(|p| p.partition_index);
         for p in ps {
@@ -394,7 +460,11 @@ impl Conn {
                 start_offset: starts.get(&k).copied().unwrap_or(-1),
                 end_offset: ends.get(&k).copied().unwrap_or(-1),
                 size: sizes.as_ref().map(|m| m.get(&k).copied().unwrap_or(0)),
-                error: if p.error_code != 0 { kerr(p.error_code) } else { String::new() },
+                error: if p.error_code != 0 {
+                    kerr(p.error_code)
+                } else {
+                    String::new()
+                },
                 ..Default::default()
             };
             if pi.start_offset >= 0 && pi.end_offset > pi.start_offset {
@@ -419,15 +489,25 @@ impl Conn {
         let topic = CreatableTopic::default()
             .with_name(tname(name))
             .with_num_partitions(if r.partitions <= 0 { -1 } else { r.partitions })
-            .with_replication_factor(if r.replication_factor <= 0 { -1 } else { r.replication_factor })
+            .with_replication_factor(if r.replication_factor <= 0 {
+                -1
+            } else {
+                r.replication_factor
+            })
             .with_configs(
                 r.configs
                     .iter()
                     .filter(|(k, _)| !k.trim().is_empty())
-                    .map(|(k, v)| CreatableTopicConfig::default().with_name(sname(k.trim())).with_value(Some(sname(v))))
+                    .map(|(k, v)| {
+                        CreatableTopicConfig::default()
+                            .with_name(sname(k.trim()))
+                            .with_value(Some(sname(v)))
+                    })
                     .collect(),
             );
-        let req = CreateTopicsRequest::default().with_topics(vec![topic]).with_timeout_ms(30_000);
+        let req = CreateTopicsRequest::default()
+            .with_topics(vec![topic])
+            .with_timeout_ms(30_000);
         let ctrl = self.client.controller()?;
         let resp = self.client.with_broker(ctrl, false, |c| c.send(&req, 7))?;
         for t in resp.topics {
@@ -443,7 +523,9 @@ impl Conn {
             let v = c.version::<DeleteTopicsRequest>(6)?;
             let mut req = DeleteTopicsRequest::default().with_timeout_ms(30_000);
             if v >= 6 {
-                req = req.with_topics(vec![DeleteTopicState::default().with_name(Some(tname(topic)))]);
+                req = req.with_topics(vec![
+                    DeleteTopicState::default().with_name(Some(tname(topic))),
+                ]);
             } else {
                 req = req.with_topic_names(vec![tname(topic)]);
             }
@@ -459,7 +541,12 @@ impl Conn {
     pub fn set_partitions(&self, topic: &str, total: i32) -> Result<()> {
         self.check_writable()?;
         let req = CreatePartitionsRequest::default()
-            .with_topics(vec![CreatePartitionsTopic::default().with_name(tname(topic)).with_count(total).with_assignments(None)])
+            .with_topics(vec![
+                CreatePartitionsTopic::default()
+                    .with_name(tname(topic))
+                    .with_count(total)
+                    .with_assignments(None),
+            ])
             .with_timeout_ms(30_000);
         let ctrl = self.client.controller()?;
         let resp = self.client.with_broker(ctrl, false, |c| c.send(&req, 3))?;
@@ -473,7 +560,11 @@ impl Conn {
     pub fn purge_topic(&self, topic: &str, partitions: &[i32]) -> Result<()> {
         self.check_writable()?;
         let md = self.topic_metadata(topic)?;
-        let mut parts: Vec<(String, i32)> = md.topics[0].partitions.iter().map(|p| (topic.to_string(), p.partition_index)).collect();
+        let mut parts: Vec<(String, i32)> = md.topics[0]
+            .partitions
+            .iter()
+            .map(|p| (topic.to_string(), p.partition_index))
+            .collect();
         if !partitions.is_empty() {
             parts.retain(|(_, p)| partitions.contains(p));
         }
@@ -483,18 +574,34 @@ impl Conn {
             if !partitions.is_empty() && !partitions.contains(&p.partition_index) {
                 continue;
             }
-            let end = ends.get(&(topic.to_string(), p.partition_index)).ok_or_else(|| anyhow!("partition {}: end offset unavailable", p.partition_index))?;
-            by_leader.entry(p.leader_id.0).or_default().push(DeleteRecordsPartition::default().with_partition_index(p.partition_index).with_offset(*end));
+            let end = ends
+                .get(&(topic.to_string(), p.partition_index))
+                .ok_or_else(|| {
+                    anyhow!("partition {}: end offset unavailable", p.partition_index)
+                })?;
+            by_leader.entry(p.leader_id.0).or_default().push(
+                DeleteRecordsPartition::default()
+                    .with_partition_index(p.partition_index)
+                    .with_offset(*end),
+            );
         }
         for (l, ps) in by_leader {
             let req = DeleteRecordsRequest::default()
-                .with_topics(vec![DeleteRecordsTopic::default().with_name(tname(topic)).with_partitions(ps)])
+                .with_topics(vec![
+                    DeleteRecordsTopic::default()
+                        .with_name(tname(topic))
+                        .with_partitions(ps),
+                ])
                 .with_timeout_ms(30_000);
             let resp = self.client.with_broker(l, false, |c| c.send(&req, 2))?;
             for t in resp.topics {
                 for p in t.partitions {
                     if p.error_code == 44 {
-                        bail!("partition {}: {} (compacted topics cannot be purged)", p.partition_index, kerr(p.error_code));
+                        bail!(
+                            "partition {}: {} (compacted topics cannot be purged)",
+                            p.partition_index,
+                            kerr(p.error_code)
+                        );
                     }
                     if p.error_code != 0 {
                         bail!("partition {}: {}", p.partition_index, kerr(p.error_code));
@@ -505,22 +612,40 @@ impl Conn {
         Ok(())
     }
 
-    fn describe_configs(&self, resource_type: i8, name: &str, broker: Option<i32>) -> Result<Vec<ConfigEntry>> {
+    fn describe_configs(
+        &self,
+        resource_type: i8,
+        name: &str,
+        broker: Option<i32>,
+    ) -> Result<Vec<ConfigEntry>> {
         let req = DescribeConfigsRequest::default()
-            .with_resources(vec![DescribeConfigsResource::default().with_resource_type(resource_type).with_resource_name(sname(name)).with_configuration_keys(None)])
+            .with_resources(vec![
+                DescribeConfigsResource::default()
+                    .with_resource_type(resource_type)
+                    .with_resource_name(sname(name))
+                    .with_configuration_keys(None),
+            ])
             .with_include_synonyms(true);
         let resp = match broker {
             Some(b) => self.client.send_broker(b, &req, 4)?,
             None => self.client.send_any(&req, 4)?,
         };
-        let r = resp.results.into_iter().next().ok_or_else(|| anyhow!("no configs returned"))?;
+        let r = resp
+            .results
+            .into_iter()
+            .next()
+            .ok_or_else(|| anyhow!("no configs returned"))?;
         code_err(r.error_code, r.error_message.as_ref().map(|s| s.as_str()))?;
         let mut out: Vec<ConfigEntry> = r
             .configs
             .into_iter()
             .map(|c| {
                 let src = config_source(c.config_source);
-                let default = c.synonyms.iter().find(|s| config_source(s.source) != src).and_then(|s| s.value.as_ref().map(|v| v.as_str().to_string()));
+                let default = c
+                    .synonyms
+                    .iter()
+                    .find(|s| config_source(s.source) != src)
+                    .and_then(|s| s.value.as_ref().map(|v| v.as_str().to_string()));
                 ConfigEntry {
                     name: c.name.as_str().to_string(),
                     value: c.value.map(|v| v.as_str().to_string()),
@@ -528,7 +653,12 @@ impl Conn {
                     read_only: c.read_only,
                     source: src.to_string(),
                     is_default: if resource_type == 2 {
-                        matches!(src, "DEFAULT_CONFIG" | "STATIC_BROKER_CONFIG" | "DYNAMIC_DEFAULT_BROKER_CONFIG")
+                        matches!(
+                            src,
+                            "DEFAULT_CONFIG"
+                                | "STATIC_BROKER_CONFIG"
+                                | "DYNAMIC_DEFAULT_BROKER_CONFIG"
+                        )
                     } else {
                         src == "DEFAULT_CONFIG"
                     },
@@ -550,18 +680,37 @@ impl Conn {
     }
 
     /// Incrementally sets and resets topic configs.
-    pub fn alter_topic_configs(&self, topic: &str, set: &[(String, String)], reset: &[String]) -> Result<()> {
+    pub fn alter_topic_configs(
+        &self,
+        topic: &str,
+        set: &[(String, String)],
+        reset: &[String],
+    ) -> Result<()> {
         self.check_writable()?;
         let mut cfgs: Vec<AlterableConfig> = set
             .iter()
-            .map(|(k, v)| AlterableConfig::default().with_name(sname(k)).with_config_operation(0).with_value(Some(sname(v))))
+            .map(|(k, v)| {
+                AlterableConfig::default()
+                    .with_name(sname(k))
+                    .with_config_operation(0)
+                    .with_value(Some(sname(v)))
+            })
             .collect();
-        cfgs.extend(reset.iter().map(|k| AlterableConfig::default().with_name(sname(k)).with_config_operation(1).with_value(None)));
+        cfgs.extend(reset.iter().map(|k| {
+            AlterableConfig::default()
+                .with_name(sname(k))
+                .with_config_operation(1)
+                .with_value(None)
+        }));
         if cfgs.is_empty() {
             return Ok(());
         }
-        let req = IncrementalAlterConfigsRequest::default()
-            .with_resources(vec![AlterConfigsResource::default().with_resource_type(2).with_resource_name(sname(topic)).with_configs(cfgs)]);
+        let req = IncrementalAlterConfigsRequest::default().with_resources(vec![
+            AlterConfigsResource::default()
+                .with_resource_type(2)
+                .with_resource_name(sname(topic))
+                .with_configs(cfgs),
+        ]);
         let resp = self.client.with_any(|c| c.send(&req, 1))?;
         for r in resp.responses {
             code_err(r.error_code, r.error_message.as_ref().map(|s| s.as_str()))?;
@@ -576,11 +725,19 @@ impl Conn {
         let mut last_err = None;
         let mut ok = false;
         for b in &md.brokers {
-            match self.client.send_broker(b.node_id.0, &ListGroupsRequest::default(), 4) {
+            match self
+                .client
+                .send_broker(b.node_id.0, &ListGroupsRequest::default(), 4)
+            {
                 Ok(r) if r.error_code == 0 => {
                     ok = true;
                     for g in r.groups {
-                        out.push((g.group_id.0.as_str().to_string(), g.protocol_type.as_str().to_string(), g.group_state.as_str().to_string(), b.node_id.0));
+                        out.push((
+                            g.group_id.0.as_str().to_string(),
+                            g.protocol_type.as_str().to_string(),
+                            g.group_state.as_str().to_string(),
+                            b.node_id.0,
+                        ));
                     }
                 }
                 Ok(r) => last_err = Some(anyhow!("{}", kerr(r.error_code))),

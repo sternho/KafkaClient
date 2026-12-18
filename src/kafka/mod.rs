@@ -68,7 +68,11 @@ impl Conn {
     pub fn open(c: &Cluster, env: &Env) -> Result<Arc<Conn>> {
         let resolve = |p: &str| env.resolve(p);
         let settings = client::settings_for(c, &env.client_id, &resolve)?;
-        let registry = if c.schema_registry.enabled() { Some(schemareg::Registry::new(c, &resolve)?) } else { None };
+        let registry = if c.schema_registry.enabled() {
+            Some(schemareg::Registry::new(c, &resolve)?)
+        } else {
+            None
+        };
         Ok(Arc::new(Conn {
             cluster: c.clone(),
             client: client::Client::new(c.bootstrap_servers.clone(), settings),
@@ -85,7 +89,11 @@ impl Conn {
     }
 
     pub fn registry(&self) -> Result<&schemareg::Registry> {
-        self.registry.as_ref().ok_or_else(|| anyhow::anyhow!("no Schema Registry is configured for this cluster (edit the cluster to add one)"))
+        self.registry.as_ref().ok_or_else(|| {
+            anyhow::anyhow!(
+                "no Schema Registry is configured for this cluster (edit the cluster to add one)"
+            )
+        })
     }
 
     /// Reserves a consume slot.
@@ -93,7 +101,9 @@ impl Conn {
         let n = self.sessions.fetch_add(1, Ordering::SeqCst);
         if n >= MAX_CONSUME_SESSIONS {
             self.sessions.fetch_sub(1, Ordering::SeqCst);
-            bail!("already {MAX_CONSUME_SESSIONS} message searches running on this cluster; stop one first");
+            bail!(
+                "already {MAX_CONSUME_SESSIONS} message searches running on this cluster; stop one first"
+            );
         }
         Ok(SessionSlot(self.clone()))
     }
@@ -116,24 +126,45 @@ pub fn test(c: &Cluster, env: &Env) -> TestResult {
     let start = Instant::now();
     let conn = match Conn::open(c, env) {
         Ok(c) => c,
-        Err(e) => return TestResult { error: format!("{e:#}"), ..Default::default() },
+        Err(e) => {
+            return TestResult {
+                error: format!("{e:#}"),
+                ..Default::default()
+            };
+        }
     };
     let md = match conn.client.metadata(Some(&[])) {
         Ok(m) => m,
-        Err(e) => return TestResult { error: friendly_error(&e), ..Default::default() },
+        Err(e) => {
+            return TestResult {
+                error: friendly_error(&e),
+                ..Default::default()
+            };
+        }
     };
     let mut r = TestResult {
         ok: true,
         brokers: md.brokers.len(),
-        cluster_id: md.cluster_id.as_ref().map(|s| s.as_str().to_string()).unwrap_or_default(),
+        cluster_id: md
+            .cluster_id
+            .as_ref()
+            .map(|s| s.as_str().to_string())
+            .unwrap_or_default(),
         latency_ms: start.elapsed().as_millis(),
         ..Default::default()
     };
-    if let Ok(v) = conn.client.with_any(|c| Ok(admin::version_guess(c.all_versions()))) {
+    if let Ok(v) = conn
+        .client
+        .with_any(|c| Ok(admin::version_guess(c.all_versions())))
+    {
         r.version = v;
     }
     if let Some(reg) = &conn.registry {
-        r.registry = Some(reg.subjects(false).map(|s| s.len()).map_err(|e| format!("{e:#}")));
+        r.registry = Some(
+            reg.subjects(false)
+                .map(|s| s.len())
+                .map_err(|e| format!("{e:#}")),
+        );
     }
     conn.client.close();
     r
@@ -143,7 +174,9 @@ pub fn test(c: &Cluster, env: &Env) -> TestResult {
 pub fn friendly_error(e: &anyhow::Error) -> String {
     let msg = format!("{e:#}");
     if msg.contains("timed out") {
-        return format!("{msg} (check the bootstrap servers, firewall/VPN, and whether the security protocol matches the broker listener)");
+        return format!(
+            "{msg} (check the bootstrap servers, firewall/VPN, and whether the security protocol matches the broker listener)"
+        );
     }
     msg
 }

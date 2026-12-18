@@ -18,11 +18,23 @@ pub struct BrokersPage {
 }
 
 /// Shared configs table (also used for topic configs).
-pub fn configs_table(ui: &mut Ui, id: &str, list: &[ConfigEntry], search: &str, non_default: bool, mut action: Option<&mut dyn FnMut(&mut Ui, &ConfigEntry)>) {
+pub fn configs_table(
+    ui: &mut Ui,
+    id: &str,
+    list: &[ConfigEntry],
+    search: &str,
+    non_default: bool,
+    mut action: Option<&mut dyn FnMut(&mut Ui, &ConfigEntry)>,
+) {
     let q = search.to_lowercase();
     let rows: Vec<&ConfigEntry> = list
         .iter()
-        .filter(|c| (q.is_empty() || c.name.to_lowercase().contains(&q) || c.value.as_deref().unwrap_or("").to_lowercase().contains(&q)) && (!non_default || !c.is_default))
+        .filter(|c| {
+            (q.is_empty()
+                || c.name.to_lowercase().contains(&q)
+                || c.value.as_deref().unwrap_or("").to_lowercase().contains(&q))
+                && (!non_default || !c.is_default)
+        })
         .collect();
     let mut tb = TableBuilder::new(ui)
         .id_salt(id)
@@ -54,9 +66,20 @@ pub fn configs_table(ui: &mut Ui, id: &str, list: &[ConfigEntry], search: &str, 
                 ui.label(if c.is_default { t } else { t.strong() });
             });
             r.col(|ui| {
-                let v = if c.sensitive { "(sensitive)".to_string() } else { c.value.clone().unwrap_or_else(|| "null".into()) };
-                let resp = ui.add(egui::Label::new(RichText::new(widgets::ellipsis(&v, 80)).monospace()).truncate());
-                let resp = if let Some(d) = &c.default { resp.on_hover_text(format!("{v}\n\ndefault: {d}")) } else { resp.on_hover_text(&v) };
+                let v = if c.sensitive {
+                    "(sensitive)".to_string()
+                } else {
+                    c.value.clone().unwrap_or_else(|| "null".into())
+                };
+                let resp = ui.add(
+                    egui::Label::new(RichText::new(widgets::ellipsis(&v, 80)).monospace())
+                        .truncate(),
+                );
+                let resp = if let Some(d) = &c.default {
+                    resp.on_hover_text(format!("{v}\n\ndefault: {d}"))
+                } else {
+                    resp.on_hover_text(&v)
+                };
                 resp.context_menu(|ui| {
                     if ui.button("Copy value").clicked() {
                         ui.ctx().copy_text(v.clone());
@@ -65,7 +88,11 @@ pub fn configs_table(ui: &mut Ui, id: &str, list: &[ConfigEntry], search: &str, 
                 });
             });
             r.col(|ui| {
-                ui.label(RichText::new(&c.source).small().color(if c.is_default { widgets::muted(ui) } else { ui.visuals().text_color() }));
+                ui.label(RichText::new(&c.source).small().color(if c.is_default {
+                    widgets::muted(ui)
+                } else {
+                    ui.visuals().text_color()
+                }));
             });
             if let Some(a) = action.as_mut() {
                 r.col(|ui| a(ui, c));
@@ -89,9 +116,14 @@ impl BrokersPage {
             });
         }
         widgets::heading(ui, "Broker configs");
-        widgets::subtle(ui, "Read-only on purpose: broker settings affect every client.");
+        widgets::subtle(
+            ui,
+            "Read-only on purpose: broker settings affect every client.",
+        );
         ui.add_space(6.0);
-        let Some(ids) = widgets::task_status(ui, &self.brokers).cloned() else { return };
+        let Some(ids) = widgets::task_status(ui, &self.brokers).cloned() else {
+            return;
+        };
         if self.broker.is_none()
             && let Some(first) = ids.first()
         {
@@ -100,7 +132,10 @@ impl BrokersPage {
         ui.horizontal(|ui| {
             ui.label("Broker");
             for id in &ids {
-                if ui.selectable_label(self.broker == Some(*id), id.to_string()).clicked() {
+                if ui
+                    .selectable_label(self.broker == Some(*id), id.to_string())
+                    .clicked()
+                {
                     self.select(cx, *id);
                 }
             }
@@ -115,7 +150,14 @@ impl BrokersPage {
         });
         ui.add_space(4.0);
         if let Some(list) = widgets::task_status(ui, &self.configs) {
-            configs_table(ui, "broker-configs", list, &self.search, self.non_default, None);
+            configs_table(
+                ui,
+                "broker-configs",
+                list,
+                &self.search,
+                self.non_default,
+                None,
+            );
         }
     }
 

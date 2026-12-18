@@ -7,7 +7,9 @@ use super::widgets::{self, combo, combo_labeled};
 use crate::config::{self, Cluster, Store};
 use crate::kafka::{self, Env, TestResult};
 
-const COLORS: [&str; 8] = ["", "#e5484d", "#f76b15", "#ffc53d", "#46a758", "#0090ff", "#8e4ec6", "#8d8d8d"];
+const COLORS: [&str; 8] = [
+    "", "#e5484d", "#f76b15", "#ffc53d", "#46a758", "#0090ff", "#8e4ec6", "#8d8d8d",
+];
 
 #[derive(Default)]
 pub struct ClustersPage {
@@ -35,7 +37,14 @@ pub struct Outcome {
 fn editor(c: Cluster, is_new: bool) -> Editor {
     Editor {
         bootstrap: c.bootstrap_servers.join(", "),
-        extensions: c.sasl.oauth.extensions.iter().map(|(k, v)| format!("{k}={v}")).collect::<Vec<_>>().join("\n"),
+        extensions: c
+            .sasl
+            .oauth
+            .extensions
+            .iter()
+            .map(|(k, v)| format!("{k}={v}"))
+            .collect::<Vec<_>>()
+            .join("\n"),
         c,
         test: Task::default(),
         error: String::new(),
@@ -51,7 +60,11 @@ impl ClustersPage {
     }
 
     pub fn ui(&mut self, ui: &mut Ui, store: &mut Store, env: &Env) -> Outcome {
-        let mut out = Outcome { open: None, changed: vec![], toast: None };
+        let mut out = Outcome {
+            open: None,
+            changed: vec![],
+            toast: None,
+        };
         if let Some(ed) = &mut self.editing {
             match edit_ui(ui, ed, env) {
                 EditResult::None => {}
@@ -88,57 +101,87 @@ impl ClustersPage {
         });
         ui.add_space(8.0);
         if store.clusters().is_empty() {
-            widgets::info_box(ui, "No clusters yet. Click “+ Add cluster”, enter the bootstrap servers (e.g. localhost:9092), then Test connection and Save.");
+            widgets::info_box(
+                ui,
+                "No clusters yet. Click “+ Add cluster”, enter the bootstrap servers (e.g. localhost:9092), then Test connection and Save.",
+            );
         }
         let clusters = store.clusters().to_vec();
-        egui::ScrollArea::vertical().auto_shrink([false, true]).max_height(ui.available_height() - 40.0).show(ui, |ui| {
-            for c in &clusters {
-                egui::Frame::group(ui.style()).show(ui, |ui| {
-                    ui.set_width(ui.available_width());
-                    ui.horizontal(|ui| {
-                        if let Some(col) = super::parse_color(&c.color) {
-                            widgets::color_dot(ui, Some(col), 14.0);
-                        }
-                        ui.vertical(|ui| {
-                            ui.horizontal(|ui| {
-                                ui.label(RichText::new(&c.name).strong().size(15.0));
-                                if c.read_only {
-                                    ui.label(RichText::new("read-only").small().color(widgets::warn_color(ui)));
+        egui::ScrollArea::vertical()
+            .auto_shrink([false, true])
+            .max_height(ui.available_height() - 40.0)
+            .show(ui, |ui| {
+                for c in &clusters {
+                    egui::Frame::group(ui.style()).show(ui, |ui| {
+                        ui.set_width(ui.available_width());
+                        ui.horizontal(|ui| {
+                            if let Some(col) = super::parse_color(&c.color) {
+                                widgets::color_dot(ui, Some(col), 14.0);
+                            }
+                            ui.vertical(|ui| {
+                                ui.horizontal(|ui| {
+                                    ui.label(RichText::new(&c.name).strong().size(15.0));
+                                    if c.read_only {
+                                        ui.label(
+                                            RichText::new("read-only")
+                                                .small()
+                                                .color(widgets::warn_color(ui)),
+                                        );
+                                    }
+                                    if c.schema_registry.enabled() {
+                                        ui.label(
+                                            RichText::new("schema registry")
+                                                .small()
+                                                .color(widgets::muted(ui)),
+                                        );
+                                    }
+                                });
+                                let mut sec = c.security.clone();
+                                if c.uses_sasl() {
+                                    sec = format!("{sec} / {}", c.sasl.mechanism);
                                 }
-                                if c.schema_registry.enabled() {
-                                    ui.label(RichText::new("schema registry").small().color(widgets::muted(ui)));
-                                }
+                                widgets::subtle(
+                                    ui,
+                                    format!("{}  ·  {sec}", c.bootstrap_servers.join(", ")),
+                                );
                             });
-                            let mut sec = c.security.clone();
-                            if c.uses_sasl() {
-                                sec = format!("{sec} / {}", c.sasl.mechanism);
-                            }
-                            widgets::subtle(ui, format!("{}  ·  {sec}", c.bootstrap_servers.join(", ")));
-                        });
-                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                            if widgets::danger_button(ui, "Delete").clicked() {
-                                self.delete_id = c.id.clone();
-                                self.confirm_delete.ask();
-                            }
-                            if ui.button("Duplicate").clicked() {
-                                let mut d = c.clone();
-                                d.id.clear();
-                                d.name = format!("{} (copy)", c.name);
-                                self.editing = Some(editor(d, true));
-                            }
-                            if ui.button("Edit").clicked() {
-                                self.editing = Some(editor(c.clone(), false));
-                            }
-                            if widgets::primary_button(ui, "Open").clicked() {
-                                out.open = Some(c.id.clone());
-                            }
+                            ui.with_layout(
+                                egui::Layout::right_to_left(egui::Align::Center),
+                                |ui| {
+                                    if widgets::danger_button(ui, "Delete").clicked() {
+                                        self.delete_id = c.id.clone();
+                                        self.confirm_delete.ask();
+                                    }
+                                    if ui.button("Duplicate").clicked() {
+                                        let mut d = c.clone();
+                                        d.id.clear();
+                                        d.name = format!("{} (copy)", c.name);
+                                        self.editing = Some(editor(d, true));
+                                    }
+                                    if ui.button("Edit").clicked() {
+                                        self.editing = Some(editor(c.clone(), false));
+                                    }
+                                    if widgets::primary_button(ui, "Open").clicked() {
+                                        out.open = Some(c.id.clone());
+                                    }
+                                },
+                            );
                         });
                     });
-                });
-            }
-        });
-        let name = store.cluster(&self.delete_id).map(|c| c.name.clone()).unwrap_or_default();
-        if self.confirm_delete.show(ui.ctx(), "delete-cluster", "Delete cluster profile", &format!("Delete the saved profile {name:?}? The Kafka cluster itself is not touched."), "", "Delete") {
+                }
+            });
+        let name = store
+            .cluster(&self.delete_id)
+            .map(|c| c.name.clone())
+            .unwrap_or_default();
+        if self.confirm_delete.show(
+            ui.ctx(),
+            "delete-cluster",
+            "Delete cluster profile",
+            &format!("Delete the saved profile {name:?}? The Kafka cluster itself is not touched."),
+            "",
+            "Delete",
+        ) {
             match store.delete_cluster(&self.delete_id) {
                 Ok(()) => out.changed.push(self.delete_id.clone()),
                 Err(e) => out.toast = Some(format!("{e:#}")),
@@ -177,34 +220,66 @@ fn field(ui: &mut Ui, label: &str) {
 }
 
 fn text(ui: &mut Ui, v: &mut String, hint: &str) {
-    ui.add(egui::TextEdit::singleline(v).hint_text(hint).desired_width(380.0));
+    ui.add(
+        egui::TextEdit::singleline(v)
+            .hint_text(hint)
+            .desired_width(380.0),
+    );
 }
 
 fn secret(ui: &mut Ui, v: &mut config::Secret, hint: &str) {
-    ui.add(egui::TextEdit::singleline(&mut v.0).password(true).hint_text(hint).desired_width(380.0));
+    ui.add(
+        egui::TextEdit::singleline(&mut v.0)
+            .password(true)
+            .hint_text(hint)
+            .desired_width(380.0),
+    );
 }
 
 /// A PEM: paste it, or pick a file.
 fn pem(ui: &mut Ui, id: &str, pem: &mut String, file: &mut String) {
     ui.vertical(|ui| {
         ui.horizontal(|ui| {
-            ui.add(egui::TextEdit::singleline(file).hint_text("file path (absolute, or relative to the exe)").desired_width(300.0));
+            ui.add(
+                egui::TextEdit::singleline(file)
+                    .hint_text("file path (absolute, or relative to the exe)")
+                    .desired_width(300.0),
+            );
             if ui.button("Browse…").clicked()
-                && let Some(p) = rfd::FileDialog::new().add_filter("PEM", &["pem", "crt", "cer", "key"]).add_filter("All files", &["*"]).pick_file()
+                && let Some(p) = rfd::FileDialog::new()
+                    .add_filter("PEM", &["pem", "crt", "cer", "key"])
+                    .add_filter("All files", &["*"])
+                    .pick_file()
             {
                 *file = p.to_string_lossy().into_owned();
             }
         });
-        egui::CollapsingHeader::new("…or paste PEM").id_salt(id).default_open(!pem.is_empty()).show(ui, |ui| {
-            ui.add(egui::TextEdit::multiline(pem).code_editor().desired_rows(3).desired_width(380.0).hint_text("-----BEGIN CERTIFICATE-----"));
-        });
+        egui::CollapsingHeader::new("…or paste PEM")
+            .id_salt(id)
+            .default_open(!pem.is_empty())
+            .show(ui, |ui| {
+                ui.add(
+                    egui::TextEdit::multiline(pem)
+                        .code_editor()
+                        .desired_rows(3)
+                        .desired_width(380.0)
+                        .hint_text("-----BEGIN CERTIFICATE-----"),
+                );
+            });
     });
 }
 
 fn edit_ui(ui: &mut Ui, ed: &mut Editor, env: &Env) -> EditResult {
     ed.test.poll();
     let mut res = EditResult::None;
-    widgets::heading(ui, if ed.is_new { "Add cluster" } else { "Edit cluster" });
+    widgets::heading(
+        ui,
+        if ed.is_new {
+            "Add cluster"
+        } else {
+            "Edit cluster"
+        },
+    );
     ui.add_space(6.0);
     egui::ScrollArea::vertical().auto_shrink([false, false]).max_height(ui.available_height() - 50.0).show(ui, |ui| {
         let c = &mut ed.c;
@@ -413,7 +488,10 @@ fn edit_ui(ui: &mut Ui, ed: &mut Editor, env: &Env) -> EditResult {
             res = EditResult::Save;
         }
         let testing = ed.test.running();
-        if ui.add_enabled(!testing, egui::Button::new("Test connection")).clicked() {
+        if ui
+            .add_enabled(!testing, egui::Button::new("Test connection"))
+            .clicked()
+        {
             let mut c = ed.c.clone();
             c.bootstrap_servers = vec![ed.bootstrap.clone()];
             c.sasl.oauth.extensions = parse_ext(&ed.extensions);

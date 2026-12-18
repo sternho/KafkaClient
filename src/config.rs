@@ -66,14 +66,21 @@ pub const SEC_PLAINTEXT: &str = "PLAINTEXT";
 pub const SEC_SSL: &str = "SSL";
 pub const SEC_SASL_PLAINTEXT: &str = "SASL_PLAINTEXT";
 pub const SEC_SASL_SSL: &str = "SASL_SSL";
-pub const SECURITY_PROTOCOLS: [&str; 4] = [SEC_PLAINTEXT, SEC_SSL, SEC_SASL_PLAINTEXT, SEC_SASL_SSL];
+pub const SECURITY_PROTOCOLS: [&str; 4] =
+    [SEC_PLAINTEXT, SEC_SSL, SEC_SASL_PLAINTEXT, SEC_SASL_SSL];
 
 pub const MECH_PLAIN: &str = "PLAIN";
 pub const MECH_SCRAM_256: &str = "SCRAM-SHA-256";
 pub const MECH_SCRAM_512: &str = "SCRAM-SHA-512";
 pub const MECH_OAUTH: &str = "OAUTHBEARER";
 pub const MECH_AWS: &str = "AWS_MSK_IAM";
-pub const SASL_MECHANISMS: [&str; 5] = [MECH_PLAIN, MECH_SCRAM_256, MECH_SCRAM_512, MECH_OAUTH, MECH_AWS];
+pub const SASL_MECHANISMS: [&str; 5] = [
+    MECH_PLAIN,
+    MECH_SCRAM_256,
+    MECH_SCRAM_512,
+    MECH_OAUTH,
+    MECH_AWS,
+];
 
 /// SASL/OAUTHBEARER settings.
 #[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq)]
@@ -220,14 +227,21 @@ impl Cluster {
             bootstrap_servers: vec!["localhost:9092".into()],
             security: SEC_PLAINTEXT.into(),
             read_only: true,
-            sasl: Sasl { mechanism: MECH_PLAIN.into(), ..Default::default() },
+            sasl: Sasl {
+                mechanism: MECH_PLAIN.into(),
+                ..Default::default()
+            },
             ..Default::default()
         }
     }
 
     /// Effective read-speed cap in bytes per second.
     pub fn read_bytes_per_sec(&self) -> f64 {
-        let mb = if self.max_read_mbps <= 0 { DEFAULT_MAX_READ_MBPS } else { self.max_read_mbps };
+        let mb = if self.max_read_mbps <= 0 {
+            DEFAULT_MAX_READ_MBPS
+        } else {
+            self.max_read_mbps
+        };
         mb as f64 * 1024.0 * 1024.0
     }
 
@@ -283,7 +297,9 @@ impl Cluster {
                             if o.token_url.is_empty() || o.client_id.is_empty() {
                                 bail!("OAUTHBEARER: token URL and client ID are required");
                             }
-                            if !(o.token_url.starts_with("https://") || o.token_url.starts_with("http://")) {
+                            if !(o.token_url.starts_with("https://")
+                                || o.token_url.starts_with("http://"))
+                            {
                                 bail!("OAUTHBEARER: token URL must start with https://");
                             }
                         }
@@ -299,7 +315,9 @@ impl Cluster {
                         "" | "default" => {}
                         "static" => {
                             if a.access_key_id.is_empty() || a.secret_access_key.is_empty() {
-                                bail!("AWS_MSK_IAM: access key ID and secret access key are required");
+                                bail!(
+                                    "AWS_MSK_IAM: access key ID and secret access key are required"
+                                );
                             }
                         }
                         m => bail!("AWS_MSK_IAM: unknown mode {m:?}"),
@@ -377,7 +395,10 @@ pub const CLIENT_ID_PREFIX: &str = "kafkaclient-ui-";
 /// "kafkaclient-ui-" plus 16 random hex digits, so it cannot collide with
 /// the client.id of any other application.
 pub fn new_client_id() -> String {
-    format!("{CLIENT_ID_PREFIX}{}", hex::encode(rand::random::<[u8; 8]>()))
+    format!(
+        "{CLIENT_ID_PREFIX}{}",
+        hex::encode(rand::random::<[u8; 8]>())
+    )
 }
 
 fn valid_client_id(id: &str) -> bool {
@@ -409,11 +430,16 @@ pub fn default_path() -> PathBuf {
 impl Store {
     pub fn load(path: &Path) -> Result<Store> {
         DECRYPT_FAILURES.store(0, Ordering::Relaxed);
-        let mut s = Store { path: path.to_path_buf(), data: FileData::default(), warnings: vec![] };
+        let mut s = Store {
+            path: path.to_path_buf(),
+            data: FileData::default(),
+            warnings: vec![],
+        };
         match std::fs::read_to_string(path) {
             Ok(text) => {
                 if !text.trim().is_empty() {
-                    s.data = serde_yaml::from_str(&text).with_context(|| format!("parse {}", path.display()))?;
+                    s.data = serde_yaml::from_str(&text)
+                        .with_context(|| format!("parse {}", path.display()))?;
                 }
             }
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
@@ -428,7 +454,10 @@ impl Store {
         if !valid_client_id(&s.data.client_id) {
             s.data.client_id = new_client_id();
             if let Err(e) = s.save() {
-                s.warnings.push(format!("cannot write {}: {e} (settings will not be saved)", path.display()));
+                s.warnings.push(format!(
+                    "cannot write {}: {e} (settings will not be saved)",
+                    path.display()
+                ));
             }
         }
         Ok(s)
@@ -441,7 +470,10 @@ impl Store {
         &self.path
     }
     pub fn dir(&self) -> PathBuf {
-        self.path.parent().map(Path::to_path_buf).unwrap_or_default()
+        self.path
+            .parent()
+            .map(Path::to_path_buf)
+            .unwrap_or_default()
     }
 
     fn save(&self) -> Result<()> {
@@ -560,7 +592,11 @@ mod tests {
             name: "x".into(),
             bootstrap_servers: vec!["b".into()],
             security: SEC_SASL_SSL.into(),
-            sasl: Sasl { mechanism: "GSSAPI".into(), username: "u".into(), ..Default::default() },
+            sasl: Sasl {
+                mechanism: "GSSAPI".into(),
+                username: "u".into(),
+                ..Default::default()
+            },
             ..Default::default()
         };
         assert!(bad.validate().is_err());
