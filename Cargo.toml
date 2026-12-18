@@ -1,0 +1,49 @@
+[package]
+name = "kafkaclient"
+version = "0.3.0"
+edition = "2024"
+description = "A portable, native Kafka GUI for Windows"
+license = "MIT"
+
+[dependencies]
+eframe = { version = "0.38", default-features = false, features = ["default_fonts", "glow", "persistence"] }
+egui_extras = { version = "0.38" }
+kafka-protocol = { version = "0.19", default-features = false, features = ["client", "broker", "gzip", "zstd", "snappy", "lz4"] }
+bytes = "1"
+indexmap = { version = "2", features = ["serde"] }
+rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12", "logging"] }
+rustls-pemfile = "2"
+webpki-roots = "1"
+rustls-native-certs = "0.8"
+serde = { version = "1", features = ["derive"] }
+serde_json = { version = "1", features = ["preserve_order"] }
+serde_yaml = "0.9"
+anyhow = "1"
+rand = "0.9"
+hex = "0.4"
+base64 = "0.22"
+regex = "1"
+chrono = { version = "0.4", features = ["clock"] }
+sha2 = "0.10"
+hmac = "0.12"
+pbkdf2 = "0.12"
+sha1 = "0.10"
+ureq = { version = "3", default-features = false, features = ["rustls-no-provider", "rustls-webpki-roots", "json", "gzip"] }
+rfd = "0.15"
+apache-avro = "0.23"
+protox = "0.10"
+prost-reflect = { version = "0.16", features = ["serde"] }
+prost = "0.14"
+jsonschema = { version = "0.66", default-features = false }
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.60", features = ["Win32_Security_Cryptography", "Win32_Foundation", "Win32_System_Memory"] }
+
+[profile.release]
+opt-level = 3
+lto = "thin"
+codegen-units = 4
+strip = true
+panic = "abort"
+
+[build-dependencies]

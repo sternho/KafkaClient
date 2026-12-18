@@ -12,3 +12,6 @@ frontend/node_modules/
 config.yaml
 config.yaml.tmp
 frontend/*.tsbuildinfo
+
+# rust
+/target/
