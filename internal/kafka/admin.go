@@ -147,6 +147,8 @@ func (c *Conn) topicSizes(ctx context.Context, topics ...string) map[string]map[
 	return out
 }
 
+const maxPartitionsForSizes = 3000
+
 // ListTopics lists all topics with counts.
 func (c *Conn) ListTopics(ctx context.Context) ([]TopicSummary, error) {
 	tds, err := c.Admin.ListTopicsWithInternal(ctx)
@@ -155,7 +157,16 @@ func (c *Conn) ListTopics(ctx context.Context) ([]TopicSummary, error) {
 	}
 	starts, _ := c.Admin.ListStartOffsets(ctx)
 	ends, _ := c.Admin.ListEndOffsets(ctx)
-	sizes := c.topicSizes(ctx)
+	// Describing log dirs of every partition is the heaviest call here; on
+	// big clusters skip it (sizes show "–"; topic pages still show sizes).
+	var sizes map[string]map[int32]int64
+	total := 0
+	for _, t := range tds {
+		total += len(t.Partitions)
+	}
+	if total <= maxPartitionsForSizes {
+		sizes = c.topicSizes(ctx)
+	}
 	out := make([]TopicSummary, 0, len(tds))
 	for _, t := range tds {
 		s := TopicSummary{Name: t.Topic, Internal: t.IsInternal, Partitions: len(t.Partitions), Size: -1}

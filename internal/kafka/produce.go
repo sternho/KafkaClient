@@ -46,7 +46,7 @@ type ProduceResult struct {
 	ElapsedMs int64            `json:"elapsedMs"`
 }
 
-const maxProduceCount = 100000
+const maxProduceCount = 10000
 
 func uuid4() string {
 	b := make([]byte, 16)
@@ -80,11 +80,13 @@ func (c *Conn) Produce(ctx context.Context, topic string, r ProduceReq) (*Produc
 	if r.Count > maxProduceCount {
 		return nil, fmt.Errorf("count must be at most %d", maxProduceCount)
 	}
+	// Always check the topic exists, so a typo never waits on metadata
+	// retries (the client never auto-creates topics).
+	n, err := c.partitionCount(ctx, topic)
+	if err != nil {
+		return nil, err
+	}
 	if r.Partition >= 0 {
-		n, err := c.partitionCount(ctx, topic)
-		if err != nil {
-			return nil, err
-		}
 		if int(r.Partition) >= n {
 			return nil, fmt.Errorf("partition %d does not exist (topic has %d)", r.Partition, n)
 		}

@@ -71,6 +71,8 @@ export interface Cluster {
   }
   readOnly: boolean
   color: string
+  /** Read-speed cap for browsing/searching, MB/s (0 = default 10). */
+  maxReadMBps: number
 }
 
 export interface TestResult {

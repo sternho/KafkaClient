@@ -61,6 +61,21 @@ type Cluster struct {
 	TLS              TLS      `yaml:"tls,omitempty" json:"tls"`
 	ReadOnly         bool     `yaml:"readOnly,omitempty" json:"readOnly"`
 	Color            string   `yaml:"color,omitempty" json:"color"`
+	// MaxReadMBps caps how fast messages are read from the brokers when
+	// browsing or searching; 0 means DefaultMaxReadMBps.
+	MaxReadMBps int `yaml:"maxReadMBps,omitempty" json:"maxReadMBps"`
+}
+
+// DefaultMaxReadMBps is the read-speed cap used when none is configured.
+const DefaultMaxReadMBps = 10
+
+// ReadBytesPerSec returns the effective read-speed cap in bytes per second.
+func (c *Cluster) ReadBytesPerSec() float64 {
+	mb := c.MaxReadMBps
+	if mb <= 0 {
+		mb = DefaultMaxReadMBps
+	}
+	return float64(mb) * 1024 * 1024
 }
 
 // UsesTLS reports whether the connection is encrypted.
@@ -85,6 +100,9 @@ func (c *Cluster) Validate() error {
 		c.Security = SecPlaintext
 	default:
 		return fmt.Errorf("unknown security protocol %q", c.Security)
+	}
+	if c.MaxReadMBps < 0 || c.MaxReadMBps > 200 {
+		return errors.New("max read speed must be between 1 and 200 MB/s")
 	}
 	if c.UsesSASL() {
 		switch c.SASL.Mechanism {

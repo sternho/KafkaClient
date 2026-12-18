@@ -15,8 +15,10 @@ function emptyCluster(): Cluster {
     security: 'PLAINTEXT',
     sasl: { mechanism: 'SCRAM-SHA-512', username: '', password: null },
     tls: { caFile: '', certFile: '', keyFile: '', caPem: '', certPem: '', keyPem: null, insecureSkipVerify: false },
-    readOnly: false,
+    // Safe by default: writes must be enabled explicitly per cluster.
+    readOnly: true,
     color: COLORS[0],
+    maxReadMBps: 10,
   }
 }
 
@@ -188,6 +190,17 @@ function ClusterForm({ initial, onClose, onSaved }: { initial: Cluster; onClose:
         <label className="field checkbox-field">
           <input type="checkbox" checked={c.readOnly} onChange={(e) => set('readOnly', e.target.checked)} />
           <span>Read-only mode (block produce, delete, reset and config changes)</span>
+        </label>
+        <label className="field">
+          <span>Max read speed when browsing / searching (MB/s)</span>
+          <input
+            type="number"
+            min={1}
+            max={200}
+            value={c.maxReadMBps || 10}
+            onChange={(e) => set('maxReadMBps', Math.min(200, Math.max(1, Number(e.target.value) || 10)))}
+          />
+          <small>Caps the load this app puts on the brokers. 10 MB/s is a small fraction of what a broker serves.</small>
         </label>
       </div>
 

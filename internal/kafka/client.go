@@ -33,7 +33,6 @@ func BaseOpts(c config.Cluster, resolve func(string) string) ([]kgo.Opt, error) 
 		kgo.DialTimeout(10 * time.Second),
 		kgo.RequestRetries(2),
 		kgo.RetryTimeout(15 * time.Second),
-		kgo.MetadataMinAge(2 * time.Second),
 	}
 	if c.UsesTLS() {
 		tc, err := tlsConfig(c.TLS, resolve)
@@ -133,12 +132,30 @@ func uiPartitioner() kgo.Partitioner {
 	})
 }
 
+// MaxConsumeSessions is how many browse/search sessions may read from one
+// cluster at the same time, to bound connections and load on the brokers.
+const MaxConsumeSessions = 3
+
+// ErrTooManySessions is returned when MaxConsumeSessions are already running.
+var ErrTooManySessions = fmt.Errorf("already %d message searches running on this cluster; stop one first (e.g. in another browser tab)", MaxConsumeSessions)
+
 // Conn is a cached client for one cluster.
 type Conn struct {
 	Cluster config.Cluster
 	Client  *kgo.Client
 	Admin   *kadm.Client
 	opts    []kgo.Opt
+	slots   chan struct{}
+}
+
+// acquireSession reserves a consume slot; call the returned func to free it.
+func (c *Conn) acquireSession() (func(), error) {
+	select {
+	case c.slots <- struct{}{}:
+		return func() { <-c.slots }, nil
+	default:
+		return nil, ErrTooManySessions
+	}
 }
 
 // NewConsumer creates a dedicated client with extra options, for consuming.
@@ -167,7 +184,7 @@ func Open(c config.Cluster, resolve func(string) string) (*Conn, error) {
 	if err != nil {
 		return nil, err
 	}
-	return &Conn{Cluster: c, Client: cl, Admin: kadm.NewClient(cl), opts: opts}, nil
+	return &Conn{Cluster: c, Client: cl, Admin: kadm.NewClient(cl), opts: opts, slots: make(chan struct{}, MaxConsumeSessions)}, nil
 }
 
 // Close closes the client.

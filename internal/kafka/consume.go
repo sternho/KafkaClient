@@ -79,6 +79,9 @@ const (
 	maxLimit     = 100000
 	idleTimeout  = 3 * time.Second
 	progressTick = 400 * time.Millisecond
+	// maxSession stops any browse/search (including live tail) after this
+	// long, so a forgotten browser tab cannot keep reading forever.
+	maxSession = 30 * time.Minute
 )
 
 func (c *Conn) planRanges(ctx context.Context, topic string, r *ConsumeReq, m *matcher) ([]PartitionRange, error) {
@@ -169,6 +172,14 @@ func (c *Conn) Consume(ctx context.Context, topic string, r ConsumeReq, emit fun
 	if err != nil {
 		return err
 	}
+	release, err := c.acquireSession()
+	if err != nil {
+		return err
+	}
+	defer release()
+	reqCtx := ctx
+	ctx, cancelSession := context.WithTimeout(reqCtx, maxSession)
+	defer cancelSession()
 	pctx, cancel := context.WithTimeout(ctx, 20*time.Second)
 	ranges, err := c.planRanges(pctx, topic, &r, m)
 	cancel()
@@ -203,9 +214,19 @@ func (c *Conn) Consume(ctx context.Context, topic string, r ConsumeReq, emit fun
 		return done("end")
 	}
 
+	// Broker-friendly consumer: no consumer group (no rebalances, no offset
+	// commits), small fetches, no incremental fetch session (no slot in the
+	// broker's fetch session cache), and reads throttled below.
+	// Each fetch holds at most half a second of the allowed rate, so even the
+	// first fetch is not a large burst.
+	rate := c.Cluster.ReadBytesPerSec()
+	fetchMax := int32(min(max(rate/2, 64<<10), 4<<20))
 	cl, err := c.NewConsumer(
 		kgo.ConsumePartitions(map[string]map[int32]kgo.Offset{topic: offsets}),
 		kgo.FetchMaxWait(500*time.Millisecond),
+		kgo.FetchMaxBytes(fetchMax),
+		kgo.FetchMaxPartitionBytes(min(fetchMax, 1<<20)),
+		kgo.DisableFetchSessions(),
 		kgo.FetchIsolationLevel(kgo.ReadUncommitted()),
 	)
 	if err != nil {
@@ -215,15 +236,29 @@ func (c *Conn) Consume(ctx context.Context, topic string, r ConsumeReq, emit fun
 
 	lastProgress := time.Now()
 	lastRecord := time.Now()
+	// Throttle: franz-go keeps at most one buffered fetch per broker and only
+	// fetches again once it is polled, so pausing here pauses broker reads.
+	var readBytes float64
+	readStart := time.Now()
 	for {
-		if err := ctx.Err(); err != nil {
+		if ctx.Err() != nil && reqCtx.Err() == nil {
+			return done("timeout") // session limit reached, browser still connected
+		}
+		if ctx.Err() != nil {
 			return nil
+		}
+		if ahead := time.Duration((readBytes/rate - time.Since(readStart).Seconds()) * float64(time.Second)); ahead > 0 {
+			select {
+			case <-time.After(ahead):
+			case <-ctx.Done():
+				continue
+			}
 		}
 		fctx, fcancel := context.WithTimeout(ctx, time.Second)
 		fetches := cl.PollFetches(fctx)
 		fcancel()
 		if ctx.Err() != nil {
-			return nil
+			continue // handled at the top of the loop
 		}
 		var fetchErr error
 		fetches.EachError(func(_ string, _ int32, err error) {
@@ -238,6 +273,7 @@ func (c *Conn) Consume(ctx context.Context, topic string, r ConsumeReq, emit fun
 		stop := ""
 		got := false
 		fetches.EachRecord(func(rec *kgo.Record) {
+			readBytes += float64(recordSize(rec))
 			if stop != "" {
 				return
 			}
@@ -298,6 +334,14 @@ func (c *Conn) Consume(ctx context.Context, topic string, r ConsumeReq, emit fun
 			}
 		}
 	}
+}
+
+func recordSize(rec *kgo.Record) int {
+	n := len(rec.Key) + len(rec.Value)
+	for _, h := range rec.Headers {
+		n += len(h.Key) + len(h.Value)
+	}
+	return n
 }
 
 func toMessage(rec *kgo.Record, keyFmt, valFmt string) *Message {

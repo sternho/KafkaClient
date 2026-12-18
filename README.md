@@ -9,7 +9,7 @@ Double-click it and the UI opens in your browser.
 
 | Area | What you can do |
 |---|---|
-| **Clusters** | Save several connection profiles (add, edit, duplicate, delete), test a connection, and mark a cluster read-only. |
+| **Clusters** | Save several connection profiles (add, edit, duplicate, delete) and test a connection. New clusters start read-only; you can also set a read-speed cap. |
 | **Security** | PLAINTEXT, SSL / mTLS, SASL_PLAINTEXT and SASL_SSL with PLAIN, SCRAM-SHA-256 or SCRAM-SHA-512. Passwords and keys are encrypted with Windows DPAPI. |
 | **Overview** | Brokers, the controller, an estimated Kafka version, topic and partition counts, under-replicated and offline partitions. |
 | **Topics** | Search the topic list; create, delete or empty a topic; add partitions. See each partition's leader, replicas, ISR and offsets. View and edit topic configs. |
@@ -31,6 +31,23 @@ To search a large topic quickly:
 - Pick specific **Partitions**.
 - For an exact key, tick “scan only the key's partition”. This is only correct for producers that use the Java client's default partitioner (murmur2).
 - Set “Stop after scanning N messages” as a safety limit.
+
+## Impact on the Kafka cluster
+
+KafkaClient is designed so it can be pointed at a production cluster without disturbing it:
+
+| Concern | What KafkaClient does |
+|---|---|
+| Consumer groups | Browsing and searching never join a consumer group: no rebalances, and no offset commits to `__consumer_offsets`. Real consumers are never affected. |
+| Disk / network load | Reading is throttled per cluster. The default is **10 MB/s**, which you can set between 1 and 200. Each fetch is at most half a second of that rate, so even the first fetch is not a burst. |
+| Forgotten tabs | Each browse, search or live tail stops after **30 minutes**. Closing the browser tab stops it at once. |
+| Connections | At most **3** concurrent searches per cluster. Admin calls share one cached client per cluster, and idle connections are closed. |
+| Broker caches | Consumers use no incremental fetch session, so they take no slot in the broker's fetch-session cache. |
+| Accidental changes | New clusters start in **read-only mode**. Produce, delete, purge, offset reset and config changes need typed confirmation or a preview, and config edits are incremental (other configs are not touched). |
+| Auto topic creation | Never: producing to or reading from a missing topic fails right away. |
+| Admin calls | Only made when you open or refresh a page; nothing polls in the background. Lag for all groups is fetched in batches (one request per coordinator). On clusters with more than 3,000 partitions the topic list skips the per-topic size (log dirs) lookup. |
+
+If your Kafka admins use quotas, the client id is `kafkaclient`.
 
 ## Usage
 

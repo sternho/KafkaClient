@@ -35,6 +35,7 @@ const REASONS: Record<string, string> = {
   end: 'Reached the end of the selected range',
   limit: 'Reached the message limit',
   maxScan: 'Reached the scan limit',
+  timeout: 'Stopped after 30 minutes (session limit, to protect the brokers)',
   stopped: 'Stopped',
 }
 
@@ -308,6 +309,7 @@ export default function Messages({ clusterId, topic, partitions }: { clusterId: 
           <p className="muted small">
             Filtering runs inside kafkaclient.exe while reading, so only matches are sent to the browser. Kafka cannot filter on the server, so
             every message in the range is still downloaded: narrow the range with a start time, “Until”, or partitions to search large topics faster.
+            Reading is throttled to the cluster's max read speed (default 10 MB/s) so searches never put real load on the brokers.
           </p>
         </div>
       )}
