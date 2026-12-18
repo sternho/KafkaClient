@@ -5,19 +5,24 @@ Double-click it and the UI opens in your browser.
 
 一個 portable 嘅 Kafka 管理工具：只得一個 `.exe`，唔使安裝，double-click 就會喺瀏覽器打開 UI。
 
-## Features (Phase 1)
+## Features
 
 | Area | What you can do |
 |---|---|
 | **Clusters** | Save several connection profiles (add, edit, duplicate, delete) and test a connection. New clusters start read-only; you can also set a read-speed cap. |
-| **Security** | PLAINTEXT, SSL / mTLS, SASL_PLAINTEXT and SASL_SSL with PLAIN, SCRAM-SHA-256 or SCRAM-SHA-512. Passwords and keys are encrypted with Windows DPAPI. |
+| **Security** | PLAINTEXT, SSL / mTLS, SASL_PLAINTEXT and SASL_SSL with PLAIN, SCRAM-SHA-256, SCRAM-SHA-512, **OAUTHBEARER** (a fixed token, or the OAuth 2 client credentials flow with SASL extensions) and **AWS_MSK_IAM** (the AWS default credential chain incl. SSO profiles, or access keys). Every password, token and key is encrypted with Windows DPAPI. |
 | **Overview** | Brokers, the controller, an estimated Kafka version, topic and partition counts, under-replicated and offline partitions. |
 | **Topics** | Search the topic list; create, delete or empty a topic; add partitions. See each partition's leader, replicas, ISR and offsets. View and edit topic configs. |
 | **Messages** | Start from the latest N, the beginning, new messages only (live), an offset, or a date and time. An optional end time and a partition choice narrow the range. |
 | **Search / filter** | Free-text search, or filter on key, value or headers: contains, equals, regex, a JSON field (e.g. `user.id`), exists. Combine filters with AND or OR. **A search must have a date/time range (From and Until)**, so a whole topic is never scanned. |
-| **Formats** | Show keys and values as auto, string, JSON (pretty-printed), hex, base64, int32 or int64. The Confluent Schema Registry schema id is detected. |
+| **Formats** | Show keys and values as auto, Schema Registry, string, JSON (pretty-printed), hex, base64, int32 or int64. With a Schema Registry, **Avro, Protobuf and JSON Schema** messages are decoded to JSON automatically (including schema references), so they can be searched and filtered like JSON. |
 | **Export** | Save the results as JSON or CSV, or copy one message. |
 | **Produce** | Set the key, value, headers and partition, and send N copies. Placeholders `{{i}}`, `{{uuid}}`, `{{now}}` and `{{random}}` are replaced in each copy. Messages can be saved as templates. |
+| **Schema Registry** | Browse subjects, versions and references; compare two versions (diff); set compatibility; register a new version after a compatibility check; delete a subject or version. Produce with a registered schema: write JSON and it is serialized to Avro / Protobuf / JSON Schema. The app never registers a schema on its own. |
+| **ACLs** | List and search every ACL; add an ACL (principal, resource, literal or prefixed pattern, operation, allow / deny, host); delete one ACL exactly. |
+| **Broker configs** | Each broker's configuration, with search and a non-default filter. Read-only on purpose: broker settings affect every client. |
+| **Multiple clusters** | Open clusters in tabs; each tab remembers its page, and search results stay while you switch. |
+| **Dark mode** | Light, dark, or follow Windows. |
 | **Consumer groups** | Each group's state, members and lag per partition. Reset offsets to earliest, latest, an offset, a time, or shift by N, with a preview first. Delete a group. |
 
 ### How message search works
@@ -48,6 +53,7 @@ KafkaClient is designed so it can be pointed at a production cluster without dis
 | Broker caches | Consumers use no incremental fetch session, so they take no slot in the broker's fetch-session cache. |
 | Accidental changes | New clusters start in **read-only mode**. Produce, delete, purge, offset reset and config changes need typed confirmation or a preview, and config edits are incremental (other configs are not touched). |
 | Auto topic creation | Never: producing to or reading from a missing topic fails right away. |
+| Schema Registry | Schemas by id are cached for the whole session, lookups of the same id are merged into one request, missing ids are remembered for a minute, and at most 4 connections are used. Producing N copies looks the subject up once. |
 | Admin calls | Only made when you open or refresh a page; nothing polls in the background. Lag for all groups is fetched in batches (one request per coordinator). On clusters with more than 3,000 partitions the topic list skips the per-topic size (log dirs) lookup. |
 
 ### Client ID
@@ -89,7 +95,8 @@ Requirements: Go 1.26+ and Node.js 22+.
 
 ```bash
 # 1. Start an in-memory Kafka with sample data (orders, audit-log, payments, a lagging group)
-go run ./cmd/fakekafka             # brokers on 127.0.0.1:19092-19094
+#    and a fake Schema Registry with Avro / Protobuf / JSON Schema topics
+go run ./cmd/fakekafka             # brokers on 127.0.0.1:19092-19094, registry on http://127.0.0.1:18081
 
 # 2. Backend (API on :9871)
 go run . --config dev-config.yaml
@@ -117,7 +124,8 @@ Pushing a tag `v*` builds the exes and attaches them to a GitHub release.
 ```
 main.go                 entry point: local HTTP server + open browser
 internal/config         config.yaml, DPAPI secret encryption
-internal/kafka          franz-go wrappers: admin, consume/filter, produce, groups
+internal/kafka          franz-go wrappers: admin, consume/filter, produce, groups, ACLs, SASL
+internal/schemareg      Schema Registry client + Avro / Protobuf / JSON Schema serializers
 internal/server         REST API (+ NDJSON streaming for consume)
 web/                    embeds the built frontend (web/dist) into the exe
 frontend/               React + TypeScript + Vite UI
@@ -129,5 +137,5 @@ cmd/fakekafka           in-memory Kafka for development
 - Every API call needs a random token that is created at each launch and passed to the browser in the URL fragment. Other websites cannot call the API.
 - The `Host` header is checked, which blocks DNS rebinding.
 
-## Roadmap (Phase 2)
-Schema Registry (Avro / Protobuf / JSON Schema), ACLs, broker configs, AWS MSK IAM and OAUTHBEARER, several clusters in tabs, and dark mode.
+## Not supported
+Kerberos (GSSAPI), Kafka Connect, ksqlDB, and editing broker configs.

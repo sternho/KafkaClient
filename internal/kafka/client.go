@@ -13,12 +13,10 @@ import (
 	"sync"
 	"time"
 
+	"github.com/sternho/kafkaclient/internal/config"
+	"github.com/sternho/kafkaclient/internal/schemareg"
 	"github.com/twmb/franz-go/pkg/kadm"
 	"github.com/twmb/franz-go/pkg/kgo"
-	"github.com/twmb/franz-go/pkg/sasl/plain"
-	"github.com/twmb/franz-go/pkg/sasl/scram"
-
-	"github.com/sternho/kafkaclient/internal/config"
 )
 
 // ErrReadOnly is returned for write operations on a read-only cluster.
@@ -55,16 +53,11 @@ func BaseOpts(c config.Cluster, env Env) ([]kgo.Opt, error) {
 		opts = append(opts, kgo.DialTLSConfig(tc))
 	}
 	if c.UsesSASL() {
-		switch c.SASL.Mechanism {
-		case config.MechPlain:
-			opts = append(opts, kgo.SASL(plain.Auth{User: c.SASL.Username, Pass: c.SASL.Password}.AsMechanism()))
-		case config.MechScramSHA256:
-			opts = append(opts, kgo.SASL(scram.Auth{User: c.SASL.Username, Pass: c.SASL.Password}.AsSha256Mechanism()))
-		case config.MechScramSHA512:
-			opts = append(opts, kgo.SASL(scram.Auth{User: c.SASL.Username, Pass: c.SASL.Password}.AsSha512Mechanism()))
-		default:
-			return nil, fmt.Errorf("unsupported SASL mechanism %q", c.SASL.Mechanism)
+		m, err := saslMechanism(c.SASL)
+		if err != nil {
+			return nil, err
 		}
+		opts = append(opts, kgo.SASL(m))
 	}
 	return opts, nil
 }
@@ -100,7 +93,7 @@ func tlsConfig(t config.TLS, resolve func(string) string) (*tls.Config, error) {
 	if err != nil {
 		return nil, err
 	}
-	key, err := readPEM(t.KeyPEM, t.KeyFile, resolve)
+	key, err := readPEM(string(t.KeyPEM), t.KeyFile, resolve)
 	if err != nil {
 		return nil, err
 	}
@@ -157,8 +150,10 @@ type Conn struct {
 	Cluster config.Cluster
 	Client  *kgo.Client
 	Admin   *kadm.Client
-	opts    []kgo.Opt
-	slots   chan struct{}
+	// Registry is the Schema Registry client, nil if none is configured.
+	Registry *schemareg.Client
+	opts     []kgo.Opt
+	slots    chan struct{}
 }
 
 // acquireSession reserves a consume slot; call the returned func to free it.
@@ -197,7 +192,39 @@ func Open(c config.Cluster, env Env) (*Conn, error) {
 	if err != nil {
 		return nil, err
 	}
-	return &Conn{Cluster: c, Client: cl, Admin: kadm.NewClient(cl), opts: opts, slots: make(chan struct{}, MaxConsumeSessions)}, nil
+	conn := &Conn{Cluster: c, Client: cl, Admin: kadm.NewClient(cl), opts: opts, slots: make(chan struct{}, MaxConsumeSessions)}
+	if c.SchemaRegistry.Enabled() {
+		reg, err := newRegistry(c, env)
+		if err != nil {
+			cl.Close()
+			return nil, err
+		}
+		conn.Registry = reg
+	}
+	return conn, nil
+}
+
+// ErrNoRegistry is returned when a cluster has no Schema Registry.
+var ErrNoRegistry = errors.New("no Schema Registry is configured for this cluster (edit the cluster to add one)")
+
+func newRegistry(c config.Cluster, env Env) (*schemareg.Client, error) {
+	r := c.SchemaRegistry
+	resolve := env.Resolve
+	if resolve == nil {
+		resolve = func(s string) string { return s }
+	}
+	var tc *tls.Config
+	if r.UseClusterTLS {
+		t := c.TLS
+		t.InsecureSkipVerify = t.InsecureSkipVerify || r.InsecureSkipVerify
+		var err error
+		if tc, err = tlsConfig(t, resolve); err != nil {
+			return nil, fmt.Errorf("schema registry TLS: %w", err)
+		}
+	} else if r.InsecureSkipVerify {
+		tc = &tls.Config{MinVersion: tls.VersionTLS12, InsecureSkipVerify: true} //nolint:gosec // user opt-in
+	}
+	return schemareg.New(schemareg.Config{URL: r.URL, Username: r.Username, Password: string(r.Password), Token: string(r.Token), TLS: tc})
 }
 
 // Close closes the client.
@@ -268,6 +295,15 @@ type TestResult struct {
 	ClusterID string `json:"clusterId"`
 	Version   string `json:"version"`
 	LatencyMs int64  `json:"latencyMs"`
+	// SchemaRegistry is set when the profile has a registry configured.
+	SchemaRegistry *RegistryTest `json:"schemaRegistry,omitempty"`
+}
+
+// RegistryTest is the outcome of a Schema Registry connection test.
+type RegistryTest struct {
+	OK       bool   `json:"ok"`
+	Error    string `json:"error,omitempty"`
+	Subjects int    `json:"subjects"`
 }
 
 // Test connects with a profile and fetches metadata.
@@ -285,6 +321,15 @@ func Test(ctx context.Context, c config.Cluster, env Env) TestResult {
 		return TestResult{Error: friendlyError(err)}
 	}
 	res := TestResult{OK: true, Brokers: len(md.Brokers), ClusterID: md.Cluster, LatencyMs: time.Since(start).Milliseconds()}
+	if conn.Registry != nil {
+		rt := &RegistryTest{}
+		if subs, err := conn.Registry.Subjects(ctx); err != nil {
+			rt.Error = err.Error()
+		} else {
+			rt.OK, rt.Subjects = true, len(subs)
+		}
+		res.SchemaRegistry = rt
+	}
 	if v, err := conn.Admin.ApiVersions(ctx); err == nil {
 		for _, b := range v.Sorted() {
 			if b.Err == nil {

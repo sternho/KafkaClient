@@ -51,28 +51,48 @@ const enc = encodeURIComponent
 // ---------- types ----------
 
 export type Security = 'PLAINTEXT' | 'SSL' | 'SASL_PLAINTEXT' | 'SASL_SSL'
-export type Mechanism = 'PLAIN' | 'SCRAM-SHA-256' | 'SCRAM-SHA-512'
+export type Mechanism = 'PLAIN' | 'SCRAM-SHA-256' | 'SCRAM-SHA-512' | 'OAUTHBEARER' | 'AWS_MSK_IAM'
+
+export type SecretKey =
+  | 'sasl.password'
+  | 'sasl.oauth.token'
+  | 'sasl.oauth.clientSecret'
+  | 'sasl.aws.secretAccessKey'
+  | 'sasl.aws.sessionToken'
+  | 'tls.keyPem'
+  | 'schemaRegistry.password'
+  | 'schemaRegistry.token'
 
 export interface Cluster {
   id: string
   name: string
   bootstrapServers: string[]
   security: Security
-  sasl: { mechanism: Mechanism | ''; username: string; passwordSet?: boolean; password?: string | null }
+  sasl: {
+    mechanism: Mechanism | ''
+    username: string
+    oauth: { mode: 'static' | 'clientCredentials' | ''; tokenUrl: string; clientId: string; scope: string; extensions: Record<string, string> | null }
+    aws: { mode: 'default' | 'static' | ''; profile: string; accessKeyId: string }
+  }
   tls: {
     caFile: string
     certFile: string
     keyFile: string
     caPem: string
     certPem: string
-    keyPemSet?: boolean
-    keyPem?: string | null
     insecureSkipVerify: boolean
   }
+  schemaRegistry: { url: string; username: string; useClusterTls: boolean; insecureSkipVerify: boolean }
   readOnly: boolean
   color: string
   /** Read-speed cap for browsing/searching, MB/s (0 = default 10). */
   maxReadMBps: number
+  /** Which secrets are stored (output only; values are never sent to the browser). */
+  secretsSet?: Partial<Record<SecretKey, boolean>>
+  /** New secret values (input only); a missing/null key keeps the stored value. */
+  secrets?: Partial<Record<SecretKey, string | null>>
+  /** When duplicating, copy stored secrets from this cluster id. */
+  copySecretsFrom?: string
 }
 
 export interface TestResult {
@@ -82,6 +102,7 @@ export interface TestResult {
   clusterId: string
   version: string
   latencyMs: number
+  schemaRegistry?: { ok: boolean; error?: string; subjects: number }
 }
 
 export interface Broker {
@@ -151,13 +172,15 @@ export interface ConfigEntry {
   default: string | null
 }
 
-export type Format = 'auto' | 'string' | 'json' | 'hex' | 'base64' | 'int32' | 'int64' | 'null'
+export type Format = 'auto' | 'schema' | 'string' | 'json' | 'hex' | 'base64' | 'int32' | 'int64' | 'null'
 
 export interface Decoded {
   text: string
   format: Format
   null?: boolean
   schemaId?: number
+  schemaType?: 'AVRO' | 'PROTOBUF' | 'JSON'
+  schemaInfo?: string
   error?: string
 }
 
@@ -220,9 +243,17 @@ export interface ConsumeEvent {
   elapsedMs: number
 }
 
+export interface SchemaRef {
+  subject: string
+  version: string
+  message: string
+}
+
 export interface ProduceReq {
   key: string | null
   keyFormat: Format
+  keySchema?: SchemaRef | null
+  valueSchema?: SchemaRef | null
   value: string | null
   valueFormat: Format
   headers: { key: string; value: string }[]
@@ -292,6 +323,40 @@ export interface Template {
   value: string
   valueFormat: Format
   headers: { key: string; value: string }[] | null
+  keySchema?: SchemaRef | null
+  valueSchema?: SchemaRef | null
+}
+
+export type SchemaType = 'AVRO' | 'PROTOBUF' | 'JSON'
+
+export interface SubjectSummary {
+  subject: string
+  version: number
+  id: number
+  schemaType: SchemaType
+}
+
+export interface SchemaReference {
+  name: string
+  subject: string
+  version: number
+}
+
+export interface SubjectVersion {
+  schema: { id: number; subject: string; version: number; schemaType?: SchemaType; schema: string; references?: SchemaReference[] }
+  schemaType: SchemaType
+  messages?: string[] | null
+  compileError?: string
+}
+
+export interface ACL {
+  resourceType: string
+  resourceName: string
+  patternType: string
+  principal: string
+  host: string
+  operation: string
+  permission: string
 }
 
 // ---------- endpoints ----------
@@ -299,6 +364,7 @@ export interface Template {
 const c = (id: string) => `/api/clusters/${enc(id)}`
 const t = (id: string, topic: string) => `${c(id)}/topics/${enc(topic)}`
 const g = (id: string, group: string) => `${c(id)}/groups/${enc(group)}`
+const sr = (id: string, subject: string) => `${c(id)}/schemas/${enc(subject)}`
 
 export const api = {
   info: () => request<{ version: string; configPath: string; clientId: string; warnings: string[] | null }>('GET', '/api/info'),
@@ -326,6 +392,25 @@ export const api = {
   group: (id: string, group: string) => request<GroupDetail>('GET', g(id, group)),
   resetGroup: (id: string, group: string, body: ResetReq) => request<ResetRow[]>('POST', `${g(id, group)}/reset`, body),
   deleteGroup: (id: string, group: string) => request<void>('DELETE', g(id, group)),
+
+  subjects: (id: string) => request<SubjectSummary[]>('GET', `${c(id)}/schemas`),
+  subject: (id: string, subject: string) =>
+    request<{ subject: string; versions: number[]; compatibility: string; compatibilityIsGlobal: boolean }>('GET', sr(id, subject)),
+  subjectVersion: (id: string, subject: string, version: string) =>
+    request<SubjectVersion>('GET', `${sr(id, subject)}/versions/${enc(version)}`),
+  checkSchema: (id: string, subject: string, body: { schema: string; schemaType: SchemaType; references: SchemaReference[] }) =>
+    request<{ compatible: boolean; messages: string[] | null }>('POST', `${sr(id, subject)}/check`, body),
+  registerSchema: (id: string, subject: string, body: { schema: string; schemaType: SchemaType; references: SchemaReference[] }) =>
+    request<{ id: number }>('POST', `${sr(id, subject)}/versions`, body),
+  setCompatibility: (id: string, subject: string, level: string) => request<void>('PUT', `${sr(id, subject)}/compatibility`, { level }),
+  deleteSubject: (id: string, subject: string) => request<void>('DELETE', sr(id, subject)),
+  deleteSchemaVersion: (id: string, subject: string, version: number) => request<void>('DELETE', `${sr(id, subject)}/versions/${version}`),
+
+  acls: (id: string) => request<ACL[]>('GET', `${c(id)}/acls`),
+  createAcl: (id: string, a: ACL) => request<void>('POST', `${c(id)}/acls`, a),
+  deleteAcl: (id: string, a: ACL) => request<{ deleted: number }>('POST', `${c(id)}/acls/delete`, a),
+
+  brokerConfigs: (id: string, broker: number) => request<ConfigEntry[]>('GET', `${c(id)}/brokers/${broker}/configs`),
 
   templates: () => request<Template[]>('GET', '/api/templates'),
   saveTemplate: (tp: Template) =>

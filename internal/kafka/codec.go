@@ -1,6 +1,7 @@
 package kafka
 
 import (
+	"context"
 	"encoding/base64"
 	"encoding/binary"
 	"encoding/hex"
@@ -10,6 +11,8 @@ import (
 	"strings"
 	"unicode"
 	"unicode/utf8"
+
+	"github.com/sternho/kafkaclient/internal/schemareg"
 )
 
 // Formats for displaying and producing keys and values.
@@ -22,15 +25,48 @@ const (
 	FmtInt32  = "int32"
 	FmtInt64  = "int64"
 	FmtNull   = "null"
+	// FmtSchema uses the Schema Registry (Confluent wire format).
+	FmtSchema = "schema"
 )
 
 // Decoded is a key or value rendered as text.
 type Decoded struct {
-	Text     string `json:"text"`
-	Format   string `json:"format"` // the format actually used
-	Null     bool   `json:"null,omitempty"`
-	SchemaID int32  `json:"schemaId,omitempty"` // Confluent wire format schema id, if detected
-	Error    string `json:"error,omitempty"`
+	Text       string `json:"text"`
+	Format     string `json:"format"` // the format actually used
+	Null       bool   `json:"null,omitempty"`
+	SchemaID   int32  `json:"schemaId,omitempty"`   // Confluent wire format schema id, if detected
+	SchemaType string `json:"schemaType,omitempty"` // AVRO, PROTOBUF or JSON when decoded via the registry
+	SchemaInfo string `json:"schemaInfo,omitempty"` // Protobuf message name
+	Error      string `json:"error,omitempty"`
+}
+
+// decode renders bytes, using the Schema Registry for wire-format data in
+// auto and schema formats.
+func (c *Conn) decode(ctx context.Context, b []byte, format string) Decoded {
+	if format == FmtSchema || format == FmtAuto || format == "" {
+		if id, _, ok := schemareg.SplitWire(b); ok && id > 0 && c.Registry != nil {
+			d, err := c.Registry.DecodeWire(ctx, b)
+			if err == nil {
+				return Decoded{Text: d.Text, Format: FmtJSON, SchemaID: int32(d.SchemaID), SchemaType: d.Type, SchemaInfo: d.Info}
+			}
+			out := Decode(b, FmtHex)
+			out.SchemaID = int32(id)
+			out.Error = err.Error()
+			return out
+		}
+	}
+	if format == FmtSchema {
+		out := Decode(b, FmtAuto)
+		if b != nil {
+			if c.Registry == nil {
+				out.Error = "no Schema Registry configured for this cluster"
+			} else {
+				out.Error = "not in Schema Registry wire format"
+			}
+		}
+		return out
+	}
+	return Decode(b, format)
 }
 
 func printable(s string) bool {

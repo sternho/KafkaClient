@@ -14,62 +14,48 @@ import (
 
 // ---------- clusters ----------
 
-type saslView struct {
-	Mechanism   string `json:"mechanism"`
-	Username    string `json:"username"`
-	PasswordSet bool   `json:"passwordSet"`
-	// Password is only read on input; nil keeps the stored password.
-	Password *string `json:"password,omitempty"`
-}
-
-type tlsView struct {
-	config.TLS
-	KeyPEMSet bool    `json:"keyPemSet"`
-	KeyPEM    *string `json:"keyPem,omitempty"`
-}
-
+// clusterView is a profile as sent to and received from the browser.
+// Secrets are never sent out: SecretsSet only says which are stored.
+// On input, Secrets holds new values by key (see config.Cluster.Secrets);
+// a missing or null key keeps the stored value, "" clears it.
 type clusterView struct {
-	ID               string   `json:"id"`
-	Name             string   `json:"name"`
-	BootstrapServers []string `json:"bootstrapServers"`
-	Security         string   `json:"security"`
-	SASL             saslView `json:"sasl"`
-	TLS              tlsView  `json:"tls"`
-	ReadOnly         bool     `json:"readOnly"`
-	Color            string   `json:"color"`
+	config.Cluster
+	SecretsSet      map[string]bool    `json:"secretsSet"`
+	Secrets         map[string]*string `json:"secrets,omitempty"`
+	CopySecretsFrom string             `json:"copySecretsFrom,omitempty"` // when duplicating a profile
 }
 
 func toView(c config.Cluster) clusterView {
-	return clusterView{
-		ID: c.ID, Name: c.Name, BootstrapServers: c.BootstrapServers, Security: c.Security,
-		SASL:     saslView{Mechanism: c.SASL.Mechanism, Username: c.SASL.Username, PasswordSet: c.SASL.Password != ""},
-		TLS:      tlsView{TLS: c.TLS, KeyPEMSet: c.TLS.KeyPEM != ""},
-		ReadOnly: c.ReadOnly, Color: c.Color,
+	set := map[string]bool{}
+	for k, p := range c.Secrets() {
+		set[k] = *p != ""
 	}
+	return clusterView{Cluster: c, SecretsSet: set}
 }
 
 // fromView merges input with the stored profile so omitted secrets are kept.
 func (s *Server) fromView(v clusterView) config.Cluster {
-	c := config.Cluster{
-		ID: v.ID, Name: v.Name, Security: v.Security, ReadOnly: v.ReadOnly, Color: v.Color,
-		SASL: config.SASL{Mechanism: v.SASL.Mechanism, Username: v.SASL.Username},
-		TLS:  v.TLS.TLS,
-	}
-	for _, b := range v.BootstrapServers {
+	c := v.Cluster
+	c.BootstrapServers = nil
+	for _, b := range v.Cluster.BootstrapServers {
 		if b != "" {
 			c.BootstrapServers = append(c.BootstrapServers, b)
 		}
 	}
-	old, hasOld := s.Store.Cluster(v.ID)
-	if v.SASL.Password != nil {
-		c.SASL.Password = *v.SASL.Password
-	} else if hasOld {
-		c.SASL.Password = old.SASL.Password
+	src := v.ID
+	if src == "" {
+		src = v.CopySecretsFrom
 	}
-	if v.TLS.KeyPEM != nil {
-		c.TLS.KeyPEM = *v.TLS.KeyPEM
-	} else if hasOld {
-		c.TLS.KeyPEM = old.TLS.KeyPEM
+	old, hasOld := s.Store.Cluster(src)
+	oldSecrets := old.Secrets()
+	for k, p := range c.Secrets() {
+		if in, ok := v.Secrets[k]; ok && in != nil {
+			*p = config.Secret(*in)
+		} else if hasOld {
+			*p = *oldSecrets[k]
+		} else {
+			*p = ""
+		}
 	}
 	return c
 }

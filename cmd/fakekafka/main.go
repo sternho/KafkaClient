@@ -17,6 +17,7 @@ import (
 
 func main() {
 	port := flag.Int("port", 19092, "first broker port")
+	srAddr := flag.String("registry", "127.0.0.1:18081", "fake Schema Registry address (empty to disable)")
 	live := flag.Bool("live", true, "keep producing a message every second to 'orders'")
 	flag.Parse()
 
@@ -26,6 +27,7 @@ func main() {
 		kfake.SeedTopics(3, "orders"),
 		kfake.SeedTopics(1, "audit-log"),
 		kfake.SeedTopics(6, "payments"),
+		kfake.SeedTopics(3, "customers-avro", "payments-proto", "events-json"),
 	)
 	if err != nil {
 		fmt.Fprintln(os.Stderr, err)
@@ -62,6 +64,12 @@ func main() {
 	}
 	if err := cl.ProduceSync(ctx, recs...).FirstErr(); err != nil {
 		panic(err)
+	}
+
+	if *srAddr != "" {
+		if err := seedRegistry(ctx, cl, *srAddr); err != nil {
+			panic(err)
+		}
 	}
 
 	// A consumer group that lags behind.

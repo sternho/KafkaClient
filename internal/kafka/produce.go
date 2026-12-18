@@ -20,9 +20,18 @@ type ProduceHeader struct {
 }
 
 // ProduceReq describes messages to send.
+// SchemaRef selects a registered schema for producing with format "schema".
+type SchemaRef struct {
+	Subject string `json:"subject"`
+	Version string `json:"version"` // "latest" (default) or a number
+	Message string `json:"message"` // Protobuf message name (default: first)
+}
+
 type ProduceReq struct {
 	Key         *string         `json:"key"` // nil = null key
 	KeyFormat   string          `json:"keyFormat"`
+	KeySchema   *SchemaRef      `json:"keySchema"`
+	ValueSchema *SchemaRef      `json:"valueSchema"`
 	Value       *string         `json:"value"` // nil = null value (tombstone)
 	ValueFormat string          `json:"valueFormat"`
 	Headers     []ProduceHeader `json:"headers"`
@@ -47,6 +56,41 @@ type ProduceResult struct {
 }
 
 const maxProduceCount = 10000
+
+type encodeFn func(ctx context.Context, s *string) ([]byte, error)
+
+// InputError is a problem with what the user entered (not with Kafka).
+type InputError struct{ Err error }
+
+func (e *InputError) Error() string { return e.Err.Error() }
+func (e *InputError) Unwrap() error { return e.Err }
+
+// encoder returns the function that turns user text into bytes. For the
+// schema format the subject version is resolved once (so "latest" is not
+// fetched again for every copy) and the registry is never written to.
+func (c *Conn) encoder(ctx context.Context, format string, ref *SchemaRef) (encodeFn, error) {
+	if format != FmtSchema {
+		return func(_ context.Context, s *string) ([]byte, error) { return Encode(s, format) }, nil
+	}
+	if c.Registry == nil {
+		return nil, ErrNoRegistry
+	}
+	if ref == nil || ref.Subject == "" {
+		return nil, errors.New("choose a Schema Registry subject")
+	}
+	sv, err := c.Registry.SubjectVersion(ctx, ref.Subject, ref.Version)
+	if err != nil {
+		return nil, err
+	}
+	version := strconv.Itoa(sv.Version)
+	return func(ctx context.Context, s *string) ([]byte, error) {
+		if s == nil {
+			return nil, nil
+		}
+		b, _, err := c.Registry.EncodeSubject(ctx, ref.Subject, version, *s, ref.Message)
+		return b, err
+	}, nil
+}
 
 func uuid4() string {
 	b := make([]byte, 16)
@@ -91,6 +135,14 @@ func (c *Conn) Produce(ctx context.Context, topic string, r ProduceReq) (*Produc
 			return nil, fmt.Errorf("partition %d does not exist (topic has %d)", r.Partition, n)
 		}
 	}
+	keyEnc, err := c.encoder(ctx, r.KeyFormat, r.KeySchema)
+	if err != nil {
+		return nil, fmt.Errorf("key: %w", err)
+	}
+	valEnc, err := c.encoder(ctx, r.ValueFormat, r.ValueSchema)
+	if err != nil {
+		return nil, fmt.Errorf("value: %w", err)
+	}
 	rctx := ctx
 	if r.Partition >= 0 {
 		rctx = WithManualPartition(ctx)
@@ -104,13 +156,13 @@ func (c *Conn) Produce(ctx context.Context, topic string, r ProduceReq) (*Produc
 			s := interpolate(*p, i)
 			return &s
 		}
-		key, err := Encode(sub(r.Key), r.KeyFormat)
+		key, err := keyEnc(ctx, sub(r.Key))
 		if err != nil {
-			return nil, fmt.Errorf("key: %w", err)
+			return nil, &InputError{fmt.Errorf("key: %w", err)}
 		}
-		val, err := Encode(sub(r.Value), r.ValueFormat)
+		val, err := valEnc(ctx, sub(r.Value))
 		if err != nil {
-			return nil, fmt.Errorf("value: %w", err)
+			return nil, &InputError{fmt.Errorf("value: %w", err)}
 		}
 		rec := &kgo.Record{Topic: topic, Key: key, Value: val, Context: rctx}
 		if r.Partition >= 0 {

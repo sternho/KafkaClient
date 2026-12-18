@@ -1,13 +1,17 @@
-import { createContext, useContext, useEffect } from 'react'
-import { Navigate, NavLink, Route, Routes, useNavigate, useParams } from 'react-router-dom'
+import { createContext, useContext, useEffect, useState } from 'react'
+import { Navigate, NavLink, Route, Routes, useLocation, useNavigate, useParams } from 'react-router-dom'
 import { api, type Cluster } from './api'
 import { ErrorBox, Spinner } from './components/ui'
+import Acls from './pages/Acls'
+import Broker from './pages/Broker'
 import Clusters from './pages/Clusters'
 import Group from './pages/Group'
 import Groups from './pages/Groups'
 import OverviewPage from './pages/Overview'
 import Topic from './pages/Topic'
 import Topics from './pages/Topics'
+import Schemas from './pages/Schemas'
+import Subject from './pages/Subject'
 import { useLoad } from './util'
 
 interface ClustersCtx {
@@ -47,6 +51,10 @@ function ClusterLayout() {
       <Route path="topics/:topic/:tab" element={<Topic />} />
       <Route path="groups" element={<Groups />} />
       <Route path="groups/:group" element={<Group />} />
+      <Route path="schemas" element={<Schemas />} />
+      <Route path="schemas/:subject" element={<Subject />} />
+      <Route path="acls" element={<Acls />} />
+      <Route path="brokers/:broker" element={<Broker />} />
     </Routes>
   )
 }
@@ -81,9 +89,12 @@ function Sidebar() {
           <NavLink end to={`/c/${current.id}`}>Overview</NavLink>
           <NavLink to={`/c/${current.id}/topics`}>Topics</NavLink>
           <NavLink to={`/c/${current.id}/groups`}>Consumer Groups</NavLink>
+          {current.schemaRegistry?.url && <NavLink to={`/c/${current.id}/schemas`}>Schema Registry</NavLink>}
+          <NavLink to={`/c/${current.id}/acls`}>ACLs</NavLink>
         </nav>
       )}
       <div className="side-bottom">
+        <ThemeToggle />
         <NavLink to="/clusters">Manage clusters</NavLink>
       </div>
     </aside>
@@ -102,6 +113,94 @@ function TopBar() {
   )
 }
 
+// ---------- theme ----------
+
+type Theme = 'light' | 'dark' | 'system'
+const THEME_KEY = 'kafkaclient-theme'
+
+function applyTheme(t: Theme) {
+  const dark = t === 'dark' || (t === 'system' && window.matchMedia('(prefers-color-scheme: dark)').matches)
+  document.documentElement.dataset.theme = dark ? 'dark' : 'light'
+}
+
+function ThemeToggle() {
+  const [theme, setTheme] = useState<Theme>(() => (localStorage.getItem(THEME_KEY) as Theme) || 'system')
+  useEffect(() => {
+    localStorage.setItem(THEME_KEY, theme)
+    applyTheme(theme)
+    if (theme !== 'system') return
+    const mq = window.matchMedia('(prefers-color-scheme: dark)')
+    const h = () => applyTheme('system')
+    mq.addEventListener('change', h)
+    return () => mq.removeEventListener('change', h)
+  }, [theme])
+  const next: Record<Theme, Theme> = { system: 'light', light: 'dark', dark: 'system' }
+  const label: Record<Theme, string> = { system: '◐ Theme: system', light: '☀ Theme: light', dark: '☾ Theme: dark' }
+  return (
+    <button className="theme-toggle" onClick={() => setTheme(next[theme])} title="Switch light / dark theme">
+      {label[theme]}
+    </button>
+  )
+}
+
+// ---------- cluster tabs ----------
+
+const TABS_KEY = 'kafkaclient-tabs'
+const PATHS_KEY = 'kafkaclient-tab-paths'
+
+function load<T>(key: string, def: T): T {
+  try {
+    return JSON.parse(localStorage.getItem(key) ?? '') as T
+  } catch {
+    return def
+  }
+}
+
+/** One tab per opened cluster; each remembers the page you were on. */
+function ClusterTabs() {
+  const { clusters } = useClusters()
+  const loc = useLocation()
+  const nav = useNavigate()
+  const [tabs, setTabs] = useState<string[]>(() => load(TABS_KEY, []))
+  const [paths, setPaths] = useState<Record<string, string>>(() => load(PATHS_KEY, {}))
+  const m = loc.pathname.match(/^\/c\/([^/]+)/)
+  const current = m?.[1]
+
+  useEffect(() => {
+    if (!current) return
+    setTabs((t) => (t.includes(current) ? t : [...t, current]))
+    setPaths((p) => ({ ...p, [current]: loc.pathname }))
+  }, [current, loc.pathname])
+  useEffect(() => localStorage.setItem(TABS_KEY, JSON.stringify(tabs)), [tabs])
+  useEffect(() => localStorage.setItem(PATHS_KEY, JSON.stringify(paths)), [paths])
+
+  const open = tabs.map((id) => clusters.find((c) => c.id === id)).filter((c): c is Cluster => !!c)
+  if (open.length === 0) return null
+  const close = (id: string) => {
+    const rest = tabs.filter((t) => t !== id)
+    setTabs(rest)
+    if (id === current) {
+      const nextId = rest[rest.length - 1]
+      nav(nextId ? paths[nextId] ?? `/c/${nextId}` : '/clusters')
+    }
+  }
+  return (
+    <div className="cluster-tabs" role="tablist">
+      {open.map((c) => (
+        <div key={c.id} className={`cluster-tab ${c.id === current ? 'cluster-tab-on' : ''}`} style={{ borderTopColor: c.color || '#2563eb' }}>
+          <button className="cluster-tab-name" role="tab" onClick={() => nav(paths[c.id] ?? `/c/${c.id}`)}>
+            <span className="tab-dot" style={{ background: c.color || '#2563eb' }} />
+            {c.name}
+            {c.readOnly && <span className="tab-ro">RO</span>}
+          </button>
+          <button className="cluster-tab-close" onClick={() => close(c.id)} aria-label={`Close ${c.name}`}>×</button>
+        </div>
+      ))}
+      <button className="cluster-tab-add" onClick={() => nav('/clusters')} title="Open another cluster">+</button>
+    </div>
+  )
+}
+
 function Shell() {
   return (
     <div className="app">
@@ -109,6 +208,7 @@ function Shell() {
         <Route path="*" element={<Sidebar />} />
       </Routes>
       <main className="main">
+        <ClusterTabs />
         <Routes>
           <Route path="/c/:cid/*" element={<TopBar />} />
         </Routes>

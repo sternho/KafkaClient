@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"bytes"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
@@ -75,21 +76,24 @@ func TestAPIFlow(t *testing.T) {
 	ts, _ := setup(t)
 
 	body, _ := json.Marshal(map[string]any{"name": "local", "bootstrapServers": fake.ListenAddrs(), "security": "SASL_PLAINTEXT",
-		"sasl": map[string]any{"mechanism": "PLAIN", "username": "u", "password": "pw"}})
+		"sasl": map[string]any{"mechanism": "PLAIN", "username": "u"}, "secrets": map[string]any{"sasl.password": "pw"}, "maxReadMBps": 25})
 	var created map[string]any
 	if code := call(t, ts, "POST", "/api/clusters", string(body), &created); code != 200 {
 		t.Fatalf("create: %d %v", code, created)
 	}
 	id := created["id"].(string)
-	if created["sasl"].(map[string]any)["passwordSet"] != true || created["sasl"].(map[string]any)["password"] != nil {
-		t.Fatalf("password must be hidden but marked set: %v", created["sasl"])
+	if created["secretsSet"].(map[string]any)["sasl.password"] != true || strings.Contains(fmt.Sprint(created), "pw]") || created["secrets"] != nil {
+		t.Fatalf("password must be hidden but marked set: %v", created)
+	}
+	if created["maxReadMBps"] != float64(25) {
+		t.Fatalf("maxReadMBps not saved: %v", created["maxReadMBps"])
 	}
 	// Switch to PLAINTEXT, omitting the password: it must be kept.
 	body, _ = json.Marshal(map[string]any{"name": "local", "bootstrapServers": fake.ListenAddrs(), "security": "PLAINTEXT",
 		"sasl": map[string]any{"mechanism": "PLAIN", "username": "u"}})
 	var updated map[string]any
 	call(t, ts, "PUT", "/api/clusters/"+id, string(body), &updated)
-	if updated["sasl"].(map[string]any)["passwordSet"] != true {
+	if updated["secretsSet"].(map[string]any)["sasl.password"] != true {
 		t.Fatal("password lost on update")
 	}
 

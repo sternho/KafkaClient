@@ -18,6 +18,7 @@ import (
 
 	"github.com/sternho/kafkaclient/internal/config"
 	"github.com/sternho/kafkaclient/internal/kafka"
+	"github.com/sternho/kafkaclient/internal/schemareg"
 )
 
 // Server is the HTTP API.
@@ -65,6 +66,8 @@ func (s *Server) Handler() http.Handler {
 	api.HandleFunc("POST /api/templates", s.saveTemplate)
 	api.HandleFunc("PUT /api/templates/{id}", s.saveTemplate)
 	api.HandleFunc("DELETE /api/templates/{id}", s.deleteTemplate)
+
+	s.registerPhase2(api)
 
 	mux.Handle("/api/", s.auth(api))
 	mux.Handle("/", s.static())
@@ -142,7 +145,19 @@ func writeErr(w http.ResponseWriter, status int, err error) {
 
 func statusFor(err error) int {
 	var ke *kerr.Error
+	var re *schemareg.Error
 	switch {
+	case errors.As(err, &re):
+		switch {
+		case re.Status == http.StatusNotFound:
+			return http.StatusNotFound
+		case re.Status == http.StatusUnauthorized || re.Status == http.StatusForbidden || re.Status >= 500:
+			return http.StatusBadGateway // not our own session token
+		default:
+			return http.StatusBadRequest
+		}
+	case errors.As(err, new(*kafka.InputError)), errors.Is(err, kafka.ErrNoRegistry), errors.Is(err, kafka.ErrNoAuthorizer):
+		return http.StatusBadRequest
 	case errors.Is(err, kafka.ErrReadOnly):
 		return http.StatusForbidden
 	case errors.Is(err, kafka.ErrTopicNotFound), errors.Is(err, kerr.UnknownTopicOrPartition), errors.Is(err, kerr.GroupIDNotFound):

@@ -323,7 +323,7 @@ func (c *Conn) Consume(ctx context.Context, topic string, r ConsumeReq, emit fun
 				}
 				return
 			}
-			msg := toMessage(rec, r.KeyFormat, r.ValueFormat)
+			msg := c.toMessage(ctx, rec, r.KeyFormat, r.ValueFormat)
 			cand := candidate{key: &msg.Key, value: &msg.Value, headers: msg.Headers}
 			if m.match(&cand) {
 				matched++
@@ -373,13 +373,13 @@ func recordSize(rec *kgo.Record) int {
 	return n
 }
 
-func toMessage(rec *kgo.Record, keyFmt, valFmt string) *Message {
+func (c *Conn) toMessage(ctx context.Context, rec *kgo.Record, keyFmt, valFmt string) *Message {
 	m := &Message{
 		Partition: rec.Partition,
 		Offset:    rec.Offset,
 		Timestamp: rec.Timestamp.UnixMilli(),
-		Key:       Decode(rec.Key, keyFmt),
-		Value:     Decode(rec.Value, valFmt),
+		Key:       c.decode(ctx, rec.Key, keyFmt),
+		Value:     c.decode(ctx, rec.Value, valFmt),
 		Size:      len(rec.Key) + len(rec.Value),
 		Headers:   make([]HeaderOut, 0, len(rec.Headers)),
 	}

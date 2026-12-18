@@ -5,7 +5,7 @@ import {
 import { Badge, CodeView, CopyButton, ErrorBox, Tabs } from '../components/ui'
 import { csvCell, download, errMsg, fmtNum, fmtTime, fromLocalInput, prettyJson, toLocalInput } from '../util'
 
-const FORMATS: Format[] = ['auto', 'string', 'json', 'hex', 'base64', 'int32', 'int64']
+const FORMATS: Format[] = ['auto', 'schema', 'string', 'json', 'hex', 'base64', 'int32', 'int64']
 const OPS: { op: FilterOp; label: string }[] = [
   { op: 'contains', label: 'contains' },
   { op: 'notContains', label: 'does not contain' },
@@ -39,32 +39,66 @@ const REASONS: Record<string, string> = {
   stopped: 'Stopped',
 }
 
-export default function Messages({ clusterId, topic, partitions }: { clusterId: string; topic: string; partitions: number }) {
-  const [start, setStart] = useState<StartMode>('lastN')
-  const [offset, setOffset] = useState('0')
-  const [fromTime, setFromTime] = useState(toLocalInput(Date.now() - 3600_000))
-  const [toTime, setToTime] = useState('')
-  const [parts, setParts] = useState('')
-  const [limit, setLimit] = useState('100')
-  const [maxScan, setMaxScan] = useState('')
-  const [live, setLive] = useState(false)
-  const [keyFormat, setKeyFormat] = useState<Format>('auto')
-  const [valueFormat, setValueFormat] = useState<Format>('auto')
-  const [search, setSearch] = useState('')
-  const [filters, setFilters] = useState<Filter[]>([])
-  const [mode, setMode] = useState<'and' | 'or'>('and')
-  const [keyHint, setKeyHint] = useState(false)
-  const [showFilters, setShowFilters] = useState(false)
+/** Results and settings per cluster+topic, kept while the app is open so
+ * switching tabs or pages does not lose a search. */
+interface Saved {
+  start: StartMode
+  offset: string
+  fromTime: string
+  toTime: string
+  parts: string
+  limit: string
+  maxScan: string
+  live: boolean
+  keyFormat: Format
+  valueFormat: Format
+  search: string
+  filters: Filter[]
+  mode: 'and' | 'or'
+  keyHint: boolean
+  showFilters: boolean
+  msgs: Message[]
+  stats: Stats | null
+  error: string
+  newestFirst: boolean
+}
+const saved = new Map<string, Saved>()
 
-  const [msgs, setMsgs] = useState<Message[]>([])
-  const [stats, setStats] = useState<Stats | null>(null)
+export default function Messages({ clusterId, topic, partitions }: { clusterId: string; topic: string; partitions: number }) {
+  const prev = saved.get(`${clusterId}/${topic}`)
+  const [start, setStart] = useState<StartMode>(prev?.start ?? 'lastN')
+  const [offset, setOffset] = useState(prev?.offset ?? '0')
+  const [fromTime, setFromTime] = useState(prev?.fromTime ?? toLocalInput(Date.now() - 3600_000))
+  const [toTime, setToTime] = useState(prev?.toTime ?? '')
+  const [parts, setParts] = useState(prev?.parts ?? '')
+  const [limit, setLimit] = useState(prev?.limit ?? '100')
+  const [maxScan, setMaxScan] = useState(prev?.maxScan ?? '')
+  const [live, setLive] = useState(prev?.live ?? false)
+  const [keyFormat, setKeyFormat] = useState<Format>(prev?.keyFormat ?? 'auto')
+  const [valueFormat, setValueFormat] = useState<Format>(prev?.valueFormat ?? 'auto')
+  const [search, setSearch] = useState(prev?.search ?? '')
+  const [filters, setFilters] = useState<Filter[]>(prev?.filters ?? [])
+  const [mode, setMode] = useState<'and' | 'or'>(prev?.mode ?? 'and')
+  const [keyHint, setKeyHint] = useState(prev?.keyHint ?? false)
+  const [showFilters, setShowFilters] = useState(prev?.showFilters ?? false)
+
+  const [msgs, setMsgs] = useState<Message[]>(prev?.msgs ?? [])
+  const [stats, setStats] = useState<Stats | null>(prev?.stats ?? null)
   const [running, setRunning] = useState(false)
-  const [error, setError] = useState('')
+  const [error, setError] = useState(prev?.error ?? '')
   const [selected, setSelected] = useState<Message | null>(null)
-  const [newestFirst, setNewestFirst] = useState(true)
+  const [newestFirst, setNewestFirst] = useState(prev?.newestFirst ?? true)
   const [page, setPage] = useState(0)
   const abort = useRef<AbortController | null>(null)
   const buffer = useRef<Message[]>([])
+
+  const snapshot: Saved = {
+    start, offset, fromTime, toTime, parts, limit, maxScan, live, keyFormat, valueFormat, search, filters, mode, keyHint, showFilters,
+    msgs, stats: stats && running ? { ...stats, reason: stats.reason || 'stopped' } : stats, error, newestFirst,
+  }
+  useEffect(() => {
+    saved.set(`${clusterId}/${topic}`, snapshot)
+  })
 
   useEffect(() => () => abort.current?.abort(), [])
 
@@ -505,8 +539,9 @@ function MessageDetail({ m, onClose }: { m: Message; onClose: () => void }) {
         return (
           <div>
             <div className="row small muted">
-              <Badge>{d.format}</Badge>
+              <Badge>{d.schemaType ? (d.schemaType === 'JSON' ? 'JSON Schema' : d.schemaType) : d.format}</Badge>
               {d.schemaId ? <Badge kind="info">schema id {d.schemaId}</Badge> : null}
+              {d.schemaInfo ? <Badge>{d.schemaInfo}</Badge> : null}
               {d.error && <Badge kind="warn">{d.error}</Badge>}
               <span className="spacer" />
               {!d.null && <CopyButton text={text(d)} />}

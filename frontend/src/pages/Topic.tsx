@@ -55,7 +55,7 @@ export default function Topic() {
       />
       {/* Messages stays mounted so results survive switching tabs. */}
       <div style={{ display: tab === 'messages' ? undefined : 'none' }}>
-        {data && <Messages clusterId={cluster.id} topic={topic} partitions={data.partitions.length} />}
+        {data && <Messages key={`${cluster.id}/${topic}`} clusterId={cluster.id} topic={topic} partitions={data.partitions.length} />}
       </div>
       {tab === 'produce' && data && <Produce cluster={cluster} topic={topic} partitions={data.partitions.length} onProduced={reload} />}
       {tab === 'partitions' && data && <Partitions data={data} />}

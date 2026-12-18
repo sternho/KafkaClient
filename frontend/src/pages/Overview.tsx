@@ -57,7 +57,7 @@ export default function OverviewPage() {
               {data.brokers.map((b) => (
                 <tr key={b.id}>
                   <td>
-                    {b.id} {b.controller && <Badge kind="info">controller</Badge>}
+                    <Link to={`/c/${cluster.id}/brokers/${b.id}`}>{b.id}</Link> {b.controller && <Badge kind="info">controller</Badge>}
                   </td>
                   <td className="mono">{b.host}</td>
                   <td>{b.port}</td>

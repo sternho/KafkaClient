@@ -15,109 +15,6 @@ import (
 	"gopkg.in/yaml.v3"
 )
 
-// Security protocols, named as in Kafka's security.protocol setting.
-const (
-	SecPlaintext     = "PLAINTEXT"
-	SecSSL           = "SSL"
-	SecSASLPlaintext = "SASL_PLAINTEXT"
-	SecSASLSSL       = "SASL_SSL"
-)
-
-// SASL mechanisms supported.
-const (
-	MechPlain       = "PLAIN"
-	MechScramSHA256 = "SCRAM-SHA-256"
-	MechScramSHA512 = "SCRAM-SHA-512"
-)
-
-// SASL holds SASL credentials. Password is stored encrypted on disk.
-type SASL struct {
-	Mechanism string `yaml:"mechanism" json:"mechanism"`
-	Username  string `yaml:"username" json:"username"`
-	// Password is the plain password in memory; on disk it is EncPassword.
-	Password    string `yaml:"-" json:"-"`
-	EncPassword string `yaml:"password,omitempty" json:"-"`
-}
-
-// TLS holds TLS settings. Files may be absolute or relative to the config dir.
-// PEM fields hold pasted certificate contents and take priority over files.
-type TLS struct {
-	CAFile             string `yaml:"caFile,omitempty" json:"caFile"`
-	CertFile           string `yaml:"certFile,omitempty" json:"certFile"`
-	KeyFile            string `yaml:"keyFile,omitempty" json:"keyFile"`
-	CAPEM              string `yaml:"caPem,omitempty" json:"caPem"`
-	CertPEM            string `yaml:"certPem,omitempty" json:"certPem"`
-	KeyPEM             string `yaml:"-" json:"-"`
-	EncKeyPEM          string `yaml:"keyPem,omitempty" json:"-"`
-	InsecureSkipVerify bool   `yaml:"insecureSkipVerify,omitempty" json:"insecureSkipVerify"`
-}
-
-// Cluster is one saved connection profile.
-type Cluster struct {
-	ID               string   `yaml:"id" json:"id"`
-	Name             string   `yaml:"name" json:"name"`
-	BootstrapServers []string `yaml:"bootstrapServers" json:"bootstrapServers"`
-	Security         string   `yaml:"security" json:"security"`
-	SASL             SASL     `yaml:"sasl,omitempty" json:"sasl"`
-	TLS              TLS      `yaml:"tls,omitempty" json:"tls"`
-	ReadOnly         bool     `yaml:"readOnly,omitempty" json:"readOnly"`
-	Color            string   `yaml:"color,omitempty" json:"color"`
-	// MaxReadMBps caps how fast messages are read from the brokers when
-	// browsing or searching; 0 means DefaultMaxReadMBps.
-	MaxReadMBps int `yaml:"maxReadMBps,omitempty" json:"maxReadMBps"`
-}
-
-// DefaultMaxReadMBps is the read-speed cap used when none is configured.
-const DefaultMaxReadMBps = 10
-
-// ReadBytesPerSec returns the effective read-speed cap in bytes per second.
-func (c *Cluster) ReadBytesPerSec() float64 {
-	mb := c.MaxReadMBps
-	if mb <= 0 {
-		mb = DefaultMaxReadMBps
-	}
-	return float64(mb) * 1024 * 1024
-}
-
-// UsesTLS reports whether the connection is encrypted.
-func (c *Cluster) UsesTLS() bool { return c.Security == SecSSL || c.Security == SecSASLSSL }
-
-// UsesSASL reports whether the connection authenticates with SASL.
-func (c *Cluster) UsesSASL() bool {
-	return c.Security == SecSASLPlaintext || c.Security == SecSASLSSL
-}
-
-// Validate checks that a profile is usable.
-func (c *Cluster) Validate() error {
-	if c.Name == "" {
-		return errors.New("name is required")
-	}
-	if len(c.BootstrapServers) == 0 {
-		return errors.New("at least one bootstrap server is required")
-	}
-	switch c.Security {
-	case SecPlaintext, SecSSL, SecSASLPlaintext, SecSASLSSL:
-	case "":
-		c.Security = SecPlaintext
-	default:
-		return fmt.Errorf("unknown security protocol %q", c.Security)
-	}
-	if c.MaxReadMBps < 0 || c.MaxReadMBps > 200 {
-		return errors.New("max read speed must be between 1 and 200 MB/s")
-	}
-	if c.UsesSASL() {
-		switch c.SASL.Mechanism {
-		case MechPlain, MechScramSHA256, MechScramSHA512:
-		default:
-			return fmt.Errorf("unknown SASL mechanism %q", c.SASL.Mechanism)
-		}
-		if c.SASL.Username == "" {
-			return errors.New("SASL username is required")
-		}
-	}
-	return nil
-}
-
 // Header is a message header in a template.
 type Header struct {
 	Key   string `yaml:"key" json:"key"`
@@ -134,6 +31,16 @@ type Template struct {
 	Value       string   `yaml:"value,omitempty" json:"value"`
 	ValueFormat string   `yaml:"valueFormat,omitempty" json:"valueFormat"`
 	Headers     []Header `yaml:"headers,omitempty" json:"headers"`
+	// Schema Registry subjects for format "schema".
+	KeySchema   *SchemaRef `yaml:"keySchema,omitempty" json:"keySchema"`
+	ValueSchema *SchemaRef `yaml:"valueSchema,omitempty" json:"valueSchema"`
+}
+
+// SchemaRef selects a registered schema in a template.
+type SchemaRef struct {
+	Subject string `yaml:"subject" json:"subject"`
+	Version string `yaml:"version,omitempty" json:"version"`
+	Message string `yaml:"message,omitempty" json:"message"`
 }
 
 type fileData struct {
@@ -189,6 +96,7 @@ func DefaultPath() string {
 // Load reads the config file; a missing file is an empty config.
 func Load(path string) (*Store, error) {
 	s := &Store{path: path}
+	decryptFailures.Store(0)
 	b, err := os.ReadFile(path)
 	if err != nil && !errors.Is(err, os.ErrNotExist) {
 		return nil, err
@@ -198,28 +106,14 @@ func Load(path string) (*Store, error) {
 			return nil, fmt.Errorf("parse %s: %w", path, err)
 		}
 	}
+	if n := decryptFailures.Load(); n > 0 {
+		s.Warnings = append(s.Warnings, fmt.Sprintf("%d saved password(s)/key(s) could not be decrypted (they were saved by another Windows user or on another computer); please enter them again", n))
+	}
 	if !validClientID(s.data.ClientID) {
 		// First run, or a hand-edited id: generate a unique one and keep it.
 		s.data.ClientID = NewClientID()
 		if err := s.saveLocked(); err != nil {
 			s.Warnings = append(s.Warnings, fmt.Sprintf("cannot write %s: %v (settings will not be saved)", path, err))
-		}
-	}
-	for i := range s.data.Clusters {
-		c := &s.data.Clusters[i]
-		if c.SASL.EncPassword != "" {
-			p, err := decryptSecret(c.SASL.EncPassword)
-			if err != nil {
-				s.Warnings = append(s.Warnings, fmt.Sprintf("cluster %q: cannot decrypt SASL password (%v); please enter it again", c.Name, err))
-			}
-			c.SASL.Password = p
-		}
-		if c.TLS.EncKeyPEM != "" {
-			k, err := decryptSecret(c.TLS.EncKeyPEM)
-			if err != nil {
-				s.Warnings = append(s.Warnings, fmt.Sprintf("cluster %q: cannot decrypt TLS private key (%v); please enter it again", c.Name, err))
-			}
-			c.TLS.KeyPEM = k
 		}
 	}
 	return s, nil
@@ -244,25 +138,7 @@ func (s *Store) ResolvePath(p string) string {
 
 func (s *Store) saveLocked() error {
 	out := fileData{ClientID: s.data.ClientID, Templates: s.data.Templates}
-	for _, c := range s.data.Clusters {
-		c.SASL.EncPassword = ""
-		if c.SASL.Password != "" {
-			enc, err := encryptSecret(c.SASL.Password)
-			if err != nil {
-				return fmt.Errorf("encrypt password: %w", err)
-			}
-			c.SASL.EncPassword = enc
-		}
-		c.TLS.EncKeyPEM = ""
-		if c.TLS.KeyPEM != "" {
-			enc, err := encryptSecret(c.TLS.KeyPEM)
-			if err != nil {
-				return fmt.Errorf("encrypt key: %w", err)
-			}
-			c.TLS.EncKeyPEM = enc
-		}
-		out.Clusters = append(out.Clusters, c)
-	}
+	out.Clusters = s.data.Clusters // secrets are encrypted by Secret.MarshalYAML
 	b, err := yaml.Marshal(&out)
 	if err != nil {
 		return err
