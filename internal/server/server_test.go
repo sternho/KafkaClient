@@ -1,0 +1,127 @@
+package server
+
+import (
+	"bufio"
+	"bytes"
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
+	"path/filepath"
+	"strings"
+	"testing"
+	"testing/fstest"
+
+	"github.com/twmb/franz-go/pkg/kfake"
+
+	"github.com/sternho/kafkaclient/internal/config"
+	"github.com/sternho/kafkaclient/internal/kafka"
+)
+
+func setup(t *testing.T) (*httptest.Server, *Server) {
+	t.Helper()
+	store, err := config.Load(filepath.Join(t.TempDir(), "config.yaml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	mgr := kafka.NewManager(store)
+	t.Cleanup(mgr.CloseAll)
+	s := &Server{Store: store, Manager: mgr, Token: "tok", Static: fstest.MapFS{"index.html": {Data: []byte("<html>app</html>")}}}
+	ts := httptest.NewServer(s.Handler())
+	t.Cleanup(ts.Close)
+	return ts, s
+}
+
+func call(t *testing.T, ts *httptest.Server, method, path, body string, out any) int {
+	t.Helper()
+	req, _ := http.NewRequest(method, ts.URL+path, strings.NewReader(body))
+	req.Header.Set("X-Token", "tok")
+	res, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer res.Body.Close()
+	if out != nil {
+		_ = json.NewDecoder(res.Body).Decode(out)
+	}
+	return res.StatusCode
+}
+
+func TestSecurity(t *testing.T) {
+	ts, _ := setup(t)
+	res, _ := http.Get(ts.URL + "/api/clusters")
+	if res.StatusCode != http.StatusUnauthorized {
+		t.Fatalf("no token: %d", res.StatusCode)
+	}
+	req, _ := http.NewRequest("GET", ts.URL+"/api/clusters", nil)
+	req.Host = "attacker.example"
+	req.Header.Set("X-Token", "tok")
+	res, _ = http.DefaultClient.Do(req)
+	if res.StatusCode != http.StatusForbidden {
+		t.Fatalf("bad host: %d", res.StatusCode)
+	}
+	res, _ = http.Get(ts.URL + "/c/x/topics") // SPA fallback
+	if res.StatusCode != http.StatusOK {
+		t.Fatalf("spa: %d", res.StatusCode)
+	}
+}
+
+func TestAPIFlow(t *testing.T) {
+	fake, err := kfake.NewCluster(kfake.NumBrokers(1), kfake.SeedTopics(2, "events"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer fake.Close()
+	ts, _ := setup(t)
+
+	body, _ := json.Marshal(map[string]any{"name": "local", "bootstrapServers": fake.ListenAddrs(), "security": "SASL_PLAINTEXT",
+		"sasl": map[string]any{"mechanism": "PLAIN", "username": "u", "password": "pw"}})
+	var created map[string]any
+	if code := call(t, ts, "POST", "/api/clusters", string(body), &created); code != 200 {
+		t.Fatalf("create: %d %v", code, created)
+	}
+	id := created["id"].(string)
+	if created["sasl"].(map[string]any)["passwordSet"] != true || created["sasl"].(map[string]any)["password"] != nil {
+		t.Fatalf("password must be hidden but marked set: %v", created["sasl"])
+	}
+	// Switch to PLAINTEXT, omitting the password: it must be kept.
+	body, _ = json.Marshal(map[string]any{"name": "local", "bootstrapServers": fake.ListenAddrs(), "security": "PLAINTEXT",
+		"sasl": map[string]any{"mechanism": "PLAIN", "username": "u"}})
+	var updated map[string]any
+	call(t, ts, "PUT", "/api/clusters/"+id, string(body), &updated)
+	if updated["sasl"].(map[string]any)["passwordSet"] != true {
+		t.Fatal("password lost on update")
+	}
+
+	var pr kafka.ProduceResult
+	if code := call(t, ts, "POST", "/api/clusters/"+id+"/topics/events/produce", `{"value":"hello {{i}}","count":5,"interpolate":true,"partition":-1}`, &pr); code != 200 || pr.Count != 5 {
+		t.Fatalf("produce: %d %+v", code, pr)
+	}
+
+	req, _ := http.NewRequest("POST", ts.URL+"/api/clusters/"+id+"/topics/events/consume", bytes.NewBufferString(`{"start":"earliest","limit":10,"filters":{"filters":[{"field":"value","op":"regex","value":"hello [0-2]$"}]}}`))
+	req.Header.Set("X-Token", "tok")
+	res, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer res.Body.Close()
+	sc := bufio.NewScanner(res.Body)
+	types := map[string]int{}
+	for sc.Scan() {
+		var e kafka.Event
+		if err := json.Unmarshal(sc.Bytes(), &e); err != nil {
+			t.Fatal(err)
+		}
+		types[e.Type]++
+	}
+	if types["message"] != 3 || types["done"] != 1 || types["meta"] != 1 {
+		t.Fatalf("stream events: %v", types)
+	}
+
+	var e map[string]string
+	if code := call(t, ts, "GET", "/api/clusters/"+id+"/topics/missing", "", &e); code != http.StatusNotFound {
+		t.Fatalf("missing topic: %d %v", code, e)
+	}
+	if code := call(t, ts, "GET", "/api/clusters/nope/topics", "", nil); code != http.StatusNotFound {
+		t.Fatalf("missing cluster: %d", code)
+	}
+}

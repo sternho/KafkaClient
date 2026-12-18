@@ -1,0 +1,278 @@
+// Package kafka wraps franz-go with the operations the UI needs.
+package kafka
+
+import (
+	"context"
+	"crypto/tls"
+	"crypto/x509"
+	"errors"
+	"fmt"
+	"math/rand/v2"
+	"net"
+	"os"
+	"sync"
+	"time"
+
+	"github.com/twmb/franz-go/pkg/kadm"
+	"github.com/twmb/franz-go/pkg/kgo"
+	"github.com/twmb/franz-go/pkg/sasl/plain"
+	"github.com/twmb/franz-go/pkg/sasl/scram"
+
+	"github.com/sternho/kafkaclient/internal/config"
+)
+
+// ErrReadOnly is returned for write operations on a read-only cluster.
+var ErrReadOnly = errors.New("cluster is in read-only mode")
+
+// BaseOpts builds the connection options for a profile. resolve maps
+// relative certificate paths to absolute ones.
+func BaseOpts(c config.Cluster, resolve func(string) string) ([]kgo.Opt, error) {
+	opts := []kgo.Opt{
+		kgo.SeedBrokers(c.BootstrapServers...),
+		kgo.ClientID("kafkaclient"),
+		kgo.DialTimeout(10 * time.Second),
+		kgo.RequestRetries(2),
+		kgo.RetryTimeout(15 * time.Second),
+		kgo.MetadataMinAge(2 * time.Second),
+	}
+	if c.UsesTLS() {
+		tc, err := tlsConfig(c.TLS, resolve)
+		if err != nil {
+			return nil, err
+		}
+		opts = append(opts, kgo.DialTLSConfig(tc))
+	}
+	if c.UsesSASL() {
+		switch c.SASL.Mechanism {
+		case config.MechPlain:
+			opts = append(opts, kgo.SASL(plain.Auth{User: c.SASL.Username, Pass: c.SASL.Password}.AsMechanism()))
+		case config.MechScramSHA256:
+			opts = append(opts, kgo.SASL(scram.Auth{User: c.SASL.Username, Pass: c.SASL.Password}.AsSha256Mechanism()))
+		case config.MechScramSHA512:
+			opts = append(opts, kgo.SASL(scram.Auth{User: c.SASL.Username, Pass: c.SASL.Password}.AsSha512Mechanism()))
+		default:
+			return nil, fmt.Errorf("unsupported SASL mechanism %q", c.SASL.Mechanism)
+		}
+	}
+	return opts, nil
+}
+
+func readPEM(pem, file string, resolve func(string) string) ([]byte, error) {
+	if pem != "" {
+		return []byte(pem), nil
+	}
+	if file == "" {
+		return nil, nil
+	}
+	b, err := os.ReadFile(resolve(file))
+	if err != nil {
+		return nil, fmt.Errorf("read %s: %w", file, err)
+	}
+	return b, nil
+}
+
+func tlsConfig(t config.TLS, resolve func(string) string) (*tls.Config, error) {
+	tc := &tls.Config{MinVersion: tls.VersionTLS12, InsecureSkipVerify: t.InsecureSkipVerify} //nolint:gosec // user opt-in
+	ca, err := readPEM(t.CAPEM, t.CAFile, resolve)
+	if err != nil {
+		return nil, err
+	}
+	if ca != nil {
+		pool := x509.NewCertPool()
+		if !pool.AppendCertsFromPEM(ca) {
+			return nil, errors.New("CA certificate: no valid PEM certificates found")
+		}
+		tc.RootCAs = pool
+	}
+	cert, err := readPEM(t.CertPEM, t.CertFile, resolve)
+	if err != nil {
+		return nil, err
+	}
+	key, err := readPEM(t.KeyPEM, t.KeyFile, resolve)
+	if err != nil {
+		return nil, err
+	}
+	if (cert == nil) != (key == nil) {
+		return nil, errors.New("client certificate and key must both be set")
+	}
+	if cert != nil {
+		pair, err := tls.X509KeyPair(cert, key)
+		if err != nil {
+			return nil, fmt.Errorf("client certificate: %w", err)
+		}
+		tc.Certificates = []tls.Certificate{pair}
+	}
+	return tc, nil
+}
+
+// manualPartitionKey marks a record whose Partition field must be honoured.
+type manualPartitionKey struct{}
+
+// WithManualPartition returns a context that tells the partitioner to keep
+// the record's Partition.
+func WithManualPartition(ctx context.Context) context.Context {
+	return context.WithValue(ctx, manualPartitionKey{}, true)
+}
+
+// uiPartitioner sends a record to its explicit partition when asked to,
+// otherwise hashes the key with murmur2 like the Java client's default
+// partitioner, and spreads keyless records randomly.
+func uiPartitioner() kgo.Partitioner {
+	return kgo.BasicConsistentPartitioner(func(string) func(*kgo.Record, int) int {
+		return func(r *kgo.Record, n int) int {
+			if r.Context != nil {
+				if v, _ := r.Context.Value(manualPartitionKey{}).(bool); v {
+					return int(r.Partition)
+				}
+			}
+			if r.Key != nil {
+				return KeyPartition(r.Key, n)
+			}
+			return rand.IntN(n)
+		}
+	})
+}
+
+// Conn is a cached client for one cluster.
+type Conn struct {
+	Cluster config.Cluster
+	Client  *kgo.Client
+	Admin   *kadm.Client
+	opts    []kgo.Opt
+}
+
+// NewConsumer creates a dedicated client with extra options, for consuming.
+func (c *Conn) NewConsumer(extra ...kgo.Opt) (*kgo.Client, error) {
+	return kgo.NewClient(append(append([]kgo.Opt{}, c.opts...), extra...)...)
+}
+
+// CheckWritable fails if the cluster is read-only.
+func (c *Conn) CheckWritable() error {
+	if c.Cluster.ReadOnly {
+		return ErrReadOnly
+	}
+	return nil
+}
+
+// Open creates a connection for a profile (does not contact the brokers).
+func Open(c config.Cluster, resolve func(string) string) (*Conn, error) {
+	opts, err := BaseOpts(c, resolve)
+	if err != nil {
+		return nil, err
+	}
+	cl, err := kgo.NewClient(append(append([]kgo.Opt{}, opts...),
+		kgo.RecordPartitioner(uiPartitioner()),
+		kgo.ProducerBatchCompression(kgo.NoCompression()),
+	)...)
+	if err != nil {
+		return nil, err
+	}
+	return &Conn{Cluster: c, Client: cl, Admin: kadm.NewClient(cl), opts: opts}, nil
+}
+
+// Close closes the client.
+func (c *Conn) Close() { c.Client.Close() }
+
+// Manager caches one Conn per cluster id.
+type Manager struct {
+	mu    sync.Mutex
+	store *config.Store
+	conns map[string]*Conn
+}
+
+// NewManager returns a manager backed by a store.
+func NewManager(store *config.Store) *Manager {
+	return &Manager{store: store, conns: map[string]*Conn{}}
+}
+
+// Get returns (opening if needed) the connection for a cluster.
+func (m *Manager) Get(id string) (*Conn, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if c, ok := m.conns[id]; ok {
+		return c, nil
+	}
+	cl, ok := m.store.Cluster(id)
+	if !ok {
+		return nil, fmt.Errorf("cluster %s not found", id)
+	}
+	c, err := Open(cl, m.store.ResolvePath)
+	if err != nil {
+		return nil, err
+	}
+	m.conns[id] = c
+	return c, nil
+}
+
+// Invalidate closes a cached connection, e.g. after its profile changed.
+func (m *Manager) Invalidate(id string) {
+	m.mu.Lock()
+	c, ok := m.conns[id]
+	delete(m.conns, id)
+	m.mu.Unlock()
+	if ok {
+		go c.Close()
+	}
+}
+
+// CloseAll closes every connection.
+func (m *Manager) CloseAll() {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	for id, c := range m.conns {
+		c.Close()
+		delete(m.conns, id)
+	}
+}
+
+// TestResult is the outcome of a connection test.
+type TestResult struct {
+	OK        bool   `json:"ok"`
+	Error     string `json:"error,omitempty"`
+	Brokers   int    `json:"brokers"`
+	ClusterID string `json:"clusterId"`
+	Version   string `json:"version"`
+	LatencyMs int64  `json:"latencyMs"`
+}
+
+// Test connects with a profile and fetches metadata.
+func Test(ctx context.Context, c config.Cluster, resolve func(string) string) TestResult {
+	start := time.Now()
+	conn, err := Open(c, resolve)
+	if err != nil {
+		return TestResult{Error: err.Error()}
+	}
+	defer conn.Close()
+	ctx, cancel := context.WithTimeout(ctx, 15*time.Second)
+	defer cancel()
+	md, err := conn.Admin.BrokerMetadata(ctx)
+	if err != nil {
+		return TestResult{Error: friendlyError(err)}
+	}
+	res := TestResult{OK: true, Brokers: len(md.Brokers), ClusterID: md.Cluster, LatencyMs: time.Since(start).Milliseconds()}
+	if v, err := conn.Admin.ApiVersions(ctx); err == nil {
+		for _, b := range v.Sorted() {
+			if b.Err == nil {
+				res.Version = b.VersionGuess()
+				break
+			}
+		}
+	}
+	return res
+}
+
+// friendlyError adds hints to common connection errors.
+func friendlyError(err error) string {
+	msg := err.Error()
+	var netErr net.Error
+	switch {
+	case errors.Is(err, context.DeadlineExceeded) || (errors.As(err, &netErr) && netErr.Timeout()):
+		return msg + " (timed out: check the bootstrap servers, firewall/VPN, and whether the security protocol matches the broker listener)"
+	case errors.As(err, new(*tls.CertificateVerificationError)), errors.As(err, new(x509.UnknownAuthorityError)):
+		return msg + " (TLS certificate not trusted: set the CA certificate, or enable skip verify for testing)"
+	}
+	return msg
+}
+
+// FriendlyError is exported for API handlers.
+func FriendlyError(err error) string { return friendlyError(err) }

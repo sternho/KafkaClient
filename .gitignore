@@ -1,0 +1,14 @@
+# build output
+/dist/
+*.exe
+/kafkaclient
+web/dist/*
+!web/dist/.gitkeep
+
+# frontend
+frontend/node_modules/
+
+# local config (contains connection details)
+config.yaml
+config.yaml.tmp
+frontend/*.tsbuildinfo
