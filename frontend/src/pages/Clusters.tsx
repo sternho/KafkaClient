@@ -3,7 +3,7 @@ import { useNavigate } from 'react-router-dom'
 import { useClusters } from '../App'
 import { api, type Cluster, type TestResult } from '../api'
 import { Badge, Confirm, Modal, useToast } from '../components/ui'
-import { errMsg } from '../util'
+import { errMsg, useLoad } from '../util'
 
 const COLORS = ['#2563eb', '#16a34a', '#d97706', '#dc2626', '#7c3aed', '#0891b2', '#475569']
 
@@ -28,6 +28,7 @@ export default function Clusters() {
   const [deleting, setDeleting] = useState<Cluster | null>(null)
   const nav = useNavigate()
   const toast = useToast()
+  const clientId = useLoad(() => api.info(), []).data?.clientId
 
   return (
     <div>
@@ -73,6 +74,12 @@ export default function Clusters() {
           </div>
         ))}
       </div>
+      {clientId && (
+        <p className="muted small client-id">
+          Kafka client.id for all connections from this installation: <code>{clientId}</code> (unique, generated once; give it to your
+          Kafka admins if they want to identify this tool or set a quota).
+        </p>
+      )}
       {editing && (
         <ClusterForm
           initial={editing}

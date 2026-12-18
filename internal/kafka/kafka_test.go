@@ -97,7 +97,7 @@ func newTestConn(t *testing.T, readOnly bool) (*Conn, *kfake.Cluster) {
 		t.Fatal(err)
 	}
 	t.Cleanup(fake.Close)
-	conn, err := Open(config.Cluster{Name: "t", BootstrapServers: fake.ListenAddrs(), Security: config.SecPlaintext, ReadOnly: readOnly}, func(s string) string { return s })
+	conn, err := Open(config.Cluster{Name: "t", BootstrapServers: fake.ListenAddrs(), Security: config.SecPlaintext, ReadOnly: readOnly}, testEnv)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -130,7 +130,7 @@ func TestEndToEnd(t *testing.T) {
 	c, _ := newTestConn(t, false)
 	ctx := context.Background()
 
-	if res := Test(ctx, c.Cluster, func(s string) string { return s }); !res.OK || res.Brokers != 3 {
+	if res := Test(ctx, c.Cluster, testEnv); !res.OK || res.Brokers != 3 {
 		t.Fatalf("test connection: %+v", res)
 	}
 
@@ -163,13 +163,14 @@ func TestEndToEnd(t *testing.T) {
 		t.Fatalf("earliest: got %d msgs, done=%+v", len(msgs), done)
 	}
 
-	msgs, _ = collect(t, c, "orders", ConsumeReq{Start: StartEarliest, Limit: 1000,
+	from, until := time.Now().Add(-time.Hour).UnixMilli(), time.Now().Add(time.Minute).UnixMilli()
+	msgs, _ = collect(t, c, "orders", ConsumeReq{Start: StartTimestamp, Timestamp: from, EndTimestamp: until, Limit: 1000,
 		Filters: FilterSet{Filters: []Filter{{Field: "value", Op: "jsonEquals", Path: "n", Value: "17"}}}})
 	if len(msgs) != 1 || msgs[0].Key.Text != "user-17" || msgs[0].Headers[0].Value != "test" {
 		t.Fatalf("json filter: %+v", msgs)
 	}
 
-	msgs, done = collect(t, c, "orders", ConsumeReq{Start: StartEarliest, Limit: 1000, KeyPartitionHint: true,
+	msgs, done = collect(t, c, "orders", ConsumeReq{Start: StartTimestamp, Timestamp: from, EndTimestamp: until, Limit: 1000, KeyPartitionHint: true,
 		Filters: FilterSet{Filters: []Filter{{Field: "key", Op: "equals", Value: "user-5", CaseSensitive: true}}}})
 	if len(msgs) != 1 || done.Scanned >= 31 {
 		t.Fatalf("key hint: %d msgs, scanned %d", len(msgs), done.Scanned)

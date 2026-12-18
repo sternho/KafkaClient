@@ -38,6 +38,32 @@ type ConsumeReq struct {
 	KeyPartitionHint bool `json:"keyPartitionHint"`
 }
 
+// ErrRangeRequired is returned for a search without a date/time range.
+var ErrRangeRequired = errors.New("searching with filters needs a date/time range: set both From and Until")
+
+// Validate checks a request before any broker is contacted. A search (any
+// filter) must read a bounded date/time range, so it can never scan a whole
+// topic. Filtering only new messages (live, start=latest) reads no history
+// and needs no range.
+func (r *ConsumeReq) Validate() error {
+	if _, err := compileFilters(r.Filters); err != nil {
+		return err
+	}
+	if len(r.Filters.Filters) == 0 || r.Start == StartLatest {
+		return nil
+	}
+	if r.Start != StartTimestamp || r.Timestamp <= 0 || r.EndTimestamp <= 0 {
+		return ErrRangeRequired
+	}
+	if r.EndTimestamp <= r.Timestamp {
+		return errors.New("the Until time must be after the From time")
+	}
+	if r.Live {
+		return errors.New("a search over a date/time range cannot be live; use \"New messages only\" to filter live messages")
+	}
+	return nil
+}
+
 // HeaderOut is a decoded record header.
 type HeaderOut struct {
 	Key   string `json:"key"`
@@ -167,6 +193,9 @@ func (c *Conn) Consume(ctx context.Context, topic string, r ConsumeReq, emit fun
 	}
 	if r.Start == StartLatest {
 		r.Live = true
+	}
+	if err := r.Validate(); err != nil {
+		return err
 	}
 	m, err := compileFilters(r.Filters)
 	if err != nil {

@@ -10,6 +10,7 @@ import (
 	"strings"
 	"testing"
 	"testing/fstest"
+	"time"
 
 	"github.com/twmb/franz-go/pkg/kfake"
 
@@ -97,7 +98,15 @@ func TestAPIFlow(t *testing.T) {
 		t.Fatalf("produce: %d %+v", code, pr)
 	}
 
-	req, _ := http.NewRequest("POST", ts.URL+"/api/clusters/"+id+"/topics/events/consume", bytes.NewBufferString(`{"start":"earliest","limit":10,"filters":{"filters":[{"field":"value","op":"regex","value":"hello [0-2]$"}]}}`))
+	// A search without a date/time range is rejected before reading.
+	var e0 map[string]string
+	if code := call(t, ts, "POST", "/api/clusters/"+id+"/topics/events/consume", `{"start":"earliest","filters":{"filters":[{"field":"value","value":"x"}]}}`, &e0); code != http.StatusBadRequest || !strings.Contains(e0["error"], "date/time range") {
+		t.Fatalf("search without range: %d %v", code, e0)
+	}
+	now := time.Now()
+	body, _ = json.Marshal(map[string]any{"start": "timestamp", "timestamp": now.Add(-time.Hour).UnixMilli(), "endTimestamp": now.Add(time.Minute).UnixMilli(), "limit": 10,
+		"filters": map[string]any{"filters": []map[string]any{{"field": "value", "op": "regex", "value": "hello [0-2]$"}}}})
+	req, _ := http.NewRequest("POST", ts.URL+"/api/clusters/"+id+"/topics/events/consume", bytes.NewReader(body))
 	req.Header.Set("X-Token", "tok")
 	res, err := http.DefaultClient.Do(req)
 	if err != nil {

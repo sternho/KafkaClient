@@ -68,9 +68,45 @@ export default function Messages({ clusterId, topic, partitions }: { clusterId: 
 
   useEffect(() => () => abort.current?.abort(), [])
 
-  const buildReq = (): ConsumeReq => {
+  // The conditions actually sent; any of them makes this a search.
+  const activeFilterList = useMemo(() => {
     const fs = filters.filter((f) => f.op === 'exists' || f.op === 'notExists' || f.value !== '')
     if (search.trim()) fs.push({ ...newFilter(), field: 'any', value: search.trim() })
+    return fs
+  }, [filters, search])
+  const isSearch = activeFilterList.length > 0
+  // A search must read a bounded date/time range (except filtering only new
+  // live messages, which reads no history). The server enforces this too.
+  const rangeRequired = isSearch && start !== 'latest'
+
+  useEffect(() => {
+    if (!isSearch) return
+    if (start !== 'timestamp' && start !== 'latest') setStart('timestamp')
+    setLive(false)
+    setToTime((t) => t || toLocalInput(Date.now()))
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [isSearch])
+
+  const setRange = (ms: number) => {
+    const now = Date.now()
+    setStart('timestamp')
+    setFromTime(toLocalInput(now - ms))
+    setToTime(toLocalInput(now))
+    setError('')
+  }
+
+  const rangeError = (): string => {
+    if (!rangeRequired) return ''
+    if (start !== 'timestamp') return 'A search needs a date/time range: choose "Date / time" in Start from.'
+    const from = fromLocalInput(fromTime)
+    const to = fromLocalInput(toTime)
+    if (!from || !to) return 'A search needs a date/time range: set both From and Until.'
+    if (to <= from) return 'Until must be after From.'
+    return ''
+  }
+
+  const buildReq = (): ConsumeReq => {
+    const fs = activeFilterList
     return {
       start,
       offset: Number(offset) || 0,
@@ -88,6 +124,11 @@ export default function Messages({ clusterId, topic, partitions }: { clusterId: 
   }
 
   const run = async () => {
+    const rErr = rangeError()
+    if (rErr) {
+      setError(rErr)
+      return
+    }
     abort.current?.abort()
     const ac = new AbortController()
     abort.current = ac
@@ -191,11 +232,17 @@ export default function Messages({ clusterId, topic, partitions }: { clusterId: 
       <div className="consume-form">
         <label className="field">
           <span>Start from</span>
-          <select value={start} onChange={(e) => setStart(e.target.value as StartMode)}>
-            <option value="lastN">Latest N (per partition)</option>
-            <option value="earliest">Beginning</option>
+          <select
+            value={start}
+            onChange={(e) => {
+              const v = e.target.value as StartMode
+              if (!isSearch || v === 'timestamp' || v === 'latest') setStart(v)
+            }}
+          >
+            <option value="lastN" disabled={isSearch}>Latest N (per partition)</option>
+            <option value="earliest" disabled={isSearch}>Beginning</option>
             <option value="latest">New messages only (live)</option>
-            <option value="offset">Specific offset</option>
+            <option value="offset" disabled={isSearch}>Specific offset</option>
             <option value="timestamp">Date / time</option>
           </select>
         </label>
@@ -207,14 +254,26 @@ export default function Messages({ clusterId, topic, partitions }: { clusterId: 
         )}
         {start === 'timestamp' && (
           <label className="field">
-            <span>From</span>
-            <input type="datetime-local" step={1} value={fromTime} onChange={(e) => setFromTime(e.target.value)} />
+            <span>From{rangeRequired && <span className="req"> *</span>}</span>
+            <input type="datetime-local" step={1} required={rangeRequired} value={fromTime} onChange={(e) => { setFromTime(e.target.value); setError('') }} />
           </label>
         )}
-        <label className="field">
-          <span>Until (optional)</span>
-          <input type="datetime-local" step={1} value={toTime} onChange={(e) => setToTime(e.target.value)} />
-        </label>
+        {start !== 'latest' && (
+          <label className="field">
+            <span>{rangeRequired ? <>Until<span className="req"> *</span></> : 'Until (optional)'}</span>
+            <input type="datetime-local" step={1} required={rangeRequired} value={toTime} onChange={(e) => { setToTime(e.target.value); setError('') }} />
+          </label>
+        )}
+        {start === 'timestamp' && (
+          <div className="field range-presets">
+            <span>Quick range</span>
+            <div className="row">
+              <button className="btn btn-sm" onClick={() => setRange(15 * 60_000)}>15 min</button>
+              <button className="btn btn-sm" onClick={() => setRange(3600_000)}>1 h</button>
+              <button className="btn btn-sm" onClick={() => setRange(24 * 3600_000)}>24 h</button>
+            </div>
+          </div>
+        )}
         <label className="field narrow">
           <span>{start === 'lastN' ? 'N' : 'Max results'}</span>
           <input type="number" min={1} value={limit} onChange={(e) => setLimit(e.target.value)} />
@@ -236,7 +295,13 @@ export default function Messages({ clusterId, topic, partitions }: { clusterId: 
           </select>
         </label>
         <label className="check">
-          <input type="checkbox" checked={live || start === 'latest'} disabled={start === 'latest'} onChange={(e) => setLive(e.target.checked)} /> Live
+          <input
+            type="checkbox"
+            checked={live || start === 'latest'}
+            disabled={start === 'latest' || rangeRequired}
+            onChange={(e) => setLive(e.target.checked)}
+          />{' '}
+          Live
         </label>
       </div>
 
@@ -257,6 +322,14 @@ export default function Messages({ clusterId, topic, partitions }: { clusterId: 
           <button className="btn btn-primary" onClick={run}>▶ Start</button>
         )}
       </div>
+
+      {isSearch && (
+        <div className="search-note small muted">
+          {rangeRequired
+            ? 'Searching: only messages between From and Until are read.'
+            : 'Filtering new messages as they arrive (no history is read).'}
+        </div>
+      )}
 
       {showFilters && (
         <div className="filters card">

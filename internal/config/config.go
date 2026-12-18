@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync"
 
 	"gopkg.in/yaml.v3"
@@ -136,8 +137,31 @@ type Template struct {
 }
 
 type fileData struct {
+	// ClientID is this installation's Kafka client.id, generated once and
+	// kept, so it is stable for quotas but never shared with other apps.
+	ClientID  string     `yaml:"clientId"`
 	Clusters  []Cluster  `yaml:"clusters"`
 	Templates []Template `yaml:"templates"`
+}
+
+// ClientIDPrefix starts every generated client id.
+const ClientIDPrefix = "kafkaclient-ui-"
+
+// NewClientID returns "kafkaclient-ui-" plus 16 random hex digits (64 bits),
+// so it cannot collide with the client.id of any other application.
+func NewClientID() string {
+	b := make([]byte, 8)
+	_, _ = rand.Read(b)
+	return ClientIDPrefix + hex.EncodeToString(b)
+}
+
+// validClientID reports whether id is a generated client id.
+func validClientID(id string) bool {
+	if !strings.HasPrefix(id, ClientIDPrefix) || len(id) != len(ClientIDPrefix)+16 {
+		return false
+	}
+	_, err := hex.DecodeString(strings.TrimPrefix(id, ClientIDPrefix))
+	return err == nil
 }
 
 // Store is a concurrency-safe, file-backed config store.
@@ -166,14 +190,20 @@ func DefaultPath() string {
 func Load(path string) (*Store, error) {
 	s := &Store{path: path}
 	b, err := os.ReadFile(path)
-	if errors.Is(err, os.ErrNotExist) {
-		return s, nil
-	}
-	if err != nil {
+	if err != nil && !errors.Is(err, os.ErrNotExist) {
 		return nil, err
 	}
-	if err := yaml.Unmarshal(b, &s.data); err != nil {
-		return nil, fmt.Errorf("parse %s: %w", path, err)
+	if err == nil {
+		if err := yaml.Unmarshal(b, &s.data); err != nil {
+			return nil, fmt.Errorf("parse %s: %w", path, err)
+		}
+	}
+	if !validClientID(s.data.ClientID) {
+		// First run, or a hand-edited id: generate a unique one and keep it.
+		s.data.ClientID = NewClientID()
+		if err := s.saveLocked(); err != nil {
+			s.Warnings = append(s.Warnings, fmt.Sprintf("cannot write %s: %v (settings will not be saved)", path, err))
+		}
 	}
 	for i := range s.data.Clusters {
 		c := &s.data.Clusters[i]
@@ -195,6 +225,9 @@ func Load(path string) (*Store, error) {
 	return s, nil
 }
 
+// ClientID is the Kafka client.id used for every connection.
+func (s *Store) ClientID() string { return s.data.ClientID }
+
 // Dir is the directory relative file paths are resolved against.
 func (s *Store) Dir() string { return filepath.Dir(s.path) }
 
@@ -210,7 +243,7 @@ func (s *Store) ResolvePath(p string) string {
 }
 
 func (s *Store) saveLocked() error {
-	out := fileData{Templates: s.data.Templates}
+	out := fileData{ClientID: s.data.ClientID, Templates: s.data.Templates}
 	for _, c := range s.data.Clusters {
 		c.SASL.EncPassword = ""
 		if c.SASL.Password != "" {

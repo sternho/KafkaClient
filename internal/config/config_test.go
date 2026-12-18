@@ -40,3 +40,33 @@ func TestSaveLoadKeepsSecretsOutOfPlaintext(t *testing.T) {
 		t.Fatal("delete not persisted")
 	}
 }
+
+func TestClientIDGeneratedOnceAndUnique(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "config.yaml")
+	s1, err := Load(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	id := s1.ClientID()
+	if !validClientID(id) {
+		t.Fatalf("bad id %q", id)
+	}
+	s2, _ := Load(path)
+	if s2.ClientID() != id {
+		t.Fatalf("id not kept across runs: %q vs %q", id, s2.ClientID())
+	}
+	// Another installation (another config) gets a different id.
+	s3, _ := Load(filepath.Join(t.TempDir(), "config.yaml"))
+	if s3.ClientID() == id {
+		t.Fatal("two installations share a client id")
+	}
+	// A hand-edited id that could clash with another app is replaced.
+	if err := os.WriteFile(path, []byte("clientId: my-service\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	s4, _ := Load(path)
+	if s4.ClientID() == "my-service" || !validClientID(s4.ClientID()) {
+		t.Fatalf("edited id kept: %q", s4.ClientID())
+	}
+}

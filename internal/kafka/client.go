@@ -24,12 +24,25 @@ import (
 // ErrReadOnly is returned for write operations on a read-only cluster.
 var ErrReadOnly = errors.New("cluster is in read-only mode")
 
-// BaseOpts builds the connection options for a profile. resolve maps
-// relative certificate paths to absolute ones.
-func BaseOpts(c config.Cluster, resolve func(string) string) ([]kgo.Opt, error) {
+// Env is what every connection needs besides the cluster profile.
+type Env struct {
+	ClientID string              // Kafka client.id, unique to this install
+	Resolve  func(string) string // maps relative certificate paths
+}
+
+// BaseOpts builds the connection options for a profile.
+func BaseOpts(c config.Cluster, env Env) ([]kgo.Opt, error) {
+	if env.ClientID == "" {
+		return nil, errors.New("client id is required")
+	}
+	resolve := env.Resolve
+	if resolve == nil {
+		resolve = func(s string) string { return s }
+	}
 	opts := []kgo.Opt{
 		kgo.SeedBrokers(c.BootstrapServers...),
-		kgo.ClientID("kafkaclient"),
+		kgo.ClientID(env.ClientID),
+		kgo.SoftwareNameAndVersion("kafkaclient-ui", "1"),
 		kgo.DialTimeout(10 * time.Second),
 		kgo.RequestRetries(2),
 		kgo.RetryTimeout(15 * time.Second),
@@ -172,8 +185,8 @@ func (c *Conn) CheckWritable() error {
 }
 
 // Open creates a connection for a profile (does not contact the brokers).
-func Open(c config.Cluster, resolve func(string) string) (*Conn, error) {
-	opts, err := BaseOpts(c, resolve)
+func Open(c config.Cluster, env Env) (*Conn, error) {
+	opts, err := BaseOpts(c, env)
 	if err != nil {
 		return nil, err
 	}
@@ -213,12 +226,17 @@ func (m *Manager) Get(id string) (*Conn, error) {
 	if !ok {
 		return nil, fmt.Errorf("cluster %s not found", id)
 	}
-	c, err := Open(cl, m.store.ResolvePath)
+	c, err := Open(cl, m.Env())
 	if err != nil {
 		return nil, err
 	}
 	m.conns[id] = c
 	return c, nil
+}
+
+// Env returns the connection environment from the store.
+func (m *Manager) Env() Env {
+	return Env{ClientID: m.store.ClientID(), Resolve: m.store.ResolvePath}
 }
 
 // Invalidate closes a cached connection, e.g. after its profile changed.
@@ -253,9 +271,9 @@ type TestResult struct {
 }
 
 // Test connects with a profile and fetches metadata.
-func Test(ctx context.Context, c config.Cluster, resolve func(string) string) TestResult {
+func Test(ctx context.Context, c config.Cluster, env Env) TestResult {
 	start := time.Now()
-	conn, err := Open(c, resolve)
+	conn, err := Open(c, env)
 	if err != nil {
 		return TestResult{Error: err.Error()}
 	}

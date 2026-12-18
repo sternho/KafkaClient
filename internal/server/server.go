@@ -181,6 +181,7 @@ func (s *Server) info(w http.ResponseWriter, _ *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]any{
 		"version":    s.Version,
 		"configPath": s.Store.Path(),
+		"clientId":   s.Store.ClientID(),
 		"warnings":   s.Store.Warnings,
 		"time":       time.Now().UnixMilli(),
 	})

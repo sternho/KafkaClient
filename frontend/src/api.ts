@@ -301,7 +301,7 @@ const t = (id: string, topic: string) => `${c(id)}/topics/${enc(topic)}`
 const g = (id: string, group: string) => `${c(id)}/groups/${enc(group)}`
 
 export const api = {
-  info: () => request<{ version: string; configPath: string; warnings: string[] | null }>('GET', '/api/info'),
+  info: () => request<{ version: string; configPath: string; clientId: string; warnings: string[] | null }>('GET', '/api/info'),
 
   clusters: () => request<Cluster[]>('GET', '/api/clusters'),
   createCluster: (cl: Cluster) => request<Cluster>('POST', '/api/clusters', cl),

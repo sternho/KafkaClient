@@ -121,7 +121,7 @@ func (s *Server) testCluster(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusOK, kafka.TestResult{Error: err.Error()})
 		return
 	}
-	writeJSON(w, http.StatusOK, kafka.Test(r.Context(), c, s.Store.ResolvePath))
+	writeJSON(w, http.StatusOK, kafka.Test(r.Context(), c, s.Manager.Env()))
 }
 
 // ---------- cluster data ----------
@@ -289,6 +289,10 @@ func (s *Server) consume(w http.ResponseWriter, r *http.Request) {
 	}
 	var req kafka.ConsumeReq
 	if !decode(w, r, &req) {
+		return
+	}
+	if err := req.Validate(); err != nil {
+		writeErr(w, http.StatusBadRequest, err)
 		return
 	}
 	flusher, _ := w.(http.Flusher)

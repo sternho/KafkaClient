@@ -14,7 +14,7 @@ Double-click it and the UI opens in your browser.
 | **Overview** | Brokers, the controller, an estimated Kafka version, topic and partition counts, under-replicated and offline partitions. |
 | **Topics** | Search the topic list; create, delete or empty a topic; add partitions. See each partition's leader, replicas, ISR and offsets. View and edit topic configs. |
 | **Messages** | Start from the latest N, the beginning, new messages only (live), an offset, or a date and time. An optional end time and a partition choice narrow the range. |
-| **Search / filter** | Free-text search, or filter on key, value or headers: contains, equals, regex, a JSON field (e.g. `user.id`), exists. Combine filters with AND or OR. |
+| **Search / filter** | Free-text search, or filter on key, value or headers: contains, equals, regex, a JSON field (e.g. `user.id`), exists. Combine filters with AND or OR. **A search must have a date/time range (From and Until)**, so a whole topic is never scanned. |
 | **Formats** | Show keys and values as auto, string, JSON (pretty-printed), hex, base64, int32 or int64. The Confluent Schema Registry schema id is detected. |
 | **Export** | Save the results as JSON or CSV, or copy one message. |
 | **Produce** | Set the key, value, headers and partition, and send N copies. Placeholders `{{i}}`, `{{uuid}}`, `{{now}}` and `{{random}}` are replaced in each copy. Messages can be saved as templates. |
@@ -25,9 +25,11 @@ Double-click it and the UI opens in your browser.
 Kafka has no server-side filtering, so every message in the chosen range still has to be downloaded.
 The filtering runs inside `kafkaclient.exe`, and only the matches are sent to the browser, so memory use and the browser stay light.
 The cost is network and time, not CPU. A filter on tens of thousands of messages finishes in seconds.
+Every search must have a **From** and **Until** date/time; the app and the server both refuse a search without one.
+The only exception is filtering *new* messages live (“New messages only”), which reads no history.
 To search a large topic quickly:
 
-- Narrow the time range with **Date / time** and **Until**.
+- Keep the time range short (the quick buttons offer 15 min, 1 h or 24 h).
 - Pick specific **Partitions**.
 - For an exact key, tick “scan only the key's partition”. This is only correct for producers that use the Java client's default partitioner (murmur2).
 - Set “Stop after scanning N messages” as a safety limit.
@@ -40,6 +42,7 @@ KafkaClient is designed so it can be pointed at a production cluster without dis
 |---|---|
 | Consumer groups | Browsing and searching never join a consumer group: no rebalances, and no offset commits to `__consumer_offsets`. Real consumers are never affected. |
 | Disk / network load | Reading is throttled per cluster. The default is **10 MB/s**, which you can set between 1 and 200. Each fetch is at most half a second of that rate, so even the first fetch is not a burst. |
+| Unbounded searches | A search (any filter or search text) must have a From and Until date/time; the server rejects any other search. |
 | Forgotten tabs | Each browse, search or live tail stops after **30 minutes**. Closing the browser tab stops it at once. |
 | Connections | At most **3** concurrent searches per cluster. Admin calls share one cached client per cluster, and idle connections are closed. |
 | Broker caches | Consumers use no incremental fetch session, so they take no slot in the broker's fetch-session cache. |
@@ -47,7 +50,13 @@ KafkaClient is designed so it can be pointed at a production cluster without dis
 | Auto topic creation | Never: producing to or reading from a missing topic fails right away. |
 | Admin calls | Only made when you open or refresh a page; nothing polls in the background. Lag for all groups is fetched in batches (one request per coordinator). On clusters with more than 3,000 partitions the topic list skips the per-topic size (log dirs) lookup. |
 
-If your Kafka admins use quotas, the client id is `kafkaclient`.
+### Client ID
+
+Each installation generates its own Kafka `client.id` on first start, `kafkaclient-ui-` followed by 16 random hex digits (e.g. `kafkaclient-ui-6857b594277e2234`). It is saved in `config.yaml`, so it stays the same across restarts.
+This means it cannot collide with the client id of any existing application, so it never shares their quotas, metrics or log lines.
+If someone edits it to anything else, a new one is generated.
+The current id is shown at the bottom of the **Clusters** page; give it to your Kafka admins if they want to identify this tool or set a quota for it.
+The client also reports its software name as `kafkaclient-ui` (KIP-511).
 
 ## Usage
 
