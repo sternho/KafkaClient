@@ -1,0 +1,10 @@
+# build output
+/dist/
+*.exe
+
+# local config (contains connection details)
+config.yaml
+config.yaml.tmp
+
+# rust
+/target/
