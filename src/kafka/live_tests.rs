@@ -282,3 +282,46 @@ fn live_seed_demo() {
         .unwrap();
     assert_eq!(r.count, 300);
 }
+
+/// The Consumers column (consumer_groups_by_topic) and the expanded rows
+/// (topic_consumers) must agree on which groups read each topic.
+#[test]
+#[ignore]
+fn live_consumer_groups_by_topic() {
+    let Some(c) = conn() else { return };
+    let by_topic = c.consumer_groups_by_topic().unwrap();
+    assert!(!by_topic.is_empty(), "no consumer groups found");
+    for (topic, groups) in &by_topic {
+        let positions = c.topic_positions(topic).unwrap();
+        assert!(!positions.partitions.is_empty(), "{topic}: no partitions");
+        let detail = positions.groups;
+        for d in &detail {
+            for (p, _, start, end) in &d.partitions {
+                let own = positions.partitions.iter().find(|x| x.0 == *p).unwrap();
+                assert_eq!(
+                    (own.1, own.2),
+                    (*start, *end),
+                    "{topic}/{p}: offsets differ"
+                );
+            }
+        }
+        let names: std::collections::BTreeSet<String> =
+            detail.iter().map(|d| d.group.clone()).collect();
+        assert_eq!(&names, groups, "groups of {topic}");
+        for d in &detail {
+            let committed: Vec<i64> = d.partitions.iter().map(|p| p.1).collect();
+            println!(
+                "{topic}: {} [{}] members={} lag={} committed={committed:?} clients={:?}",
+                d.group,
+                d.state,
+                d.members,
+                d.lag(),
+                d.clients
+            );
+            for (p, off, start, end) in &d.partitions {
+                assert!(*off <= *end, "{topic}/{p}: committed {off} past end {end}");
+                assert!(*start <= *end);
+            }
+        }
+    }
+}

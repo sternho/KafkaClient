@@ -652,13 +652,30 @@ impl TopicConsumer {
     }
 }
 
+/// A topic's own offsets plus the consumer groups reading it.
+#[derive(Clone, Debug, Default)]
+pub struct TopicPositions {
+    /// (partition, start offset, end offset) of the topic itself.
+    pub partitions: Vec<(i32, i64, i64)>,
+    pub groups: Vec<TopicConsumer>,
+}
+
+impl TopicPositions {
+    /// Sum of the partitions' end offsets.
+    pub fn end_total(&self) -> i64 {
+        self.partitions.iter().map(|p| p.2).sum()
+    }
+}
+
 impl Conn {
     /// Every consumer group with committed offsets on a topic.
     pub fn topic_consumers(&self, topic: &str) -> Result<Vec<TopicConsumer>> {
-        let names: Vec<String> = self.list_group_names()?.into_iter().map(|g| g.0).collect();
-        if names.is_empty() {
-            return Ok(vec![]);
-        }
+        Ok(self.topic_positions(topic)?.groups)
+    }
+
+    /// A topic's start and end offsets per partition, and every consumer
+    /// group with committed offsets on it or members assigned to it.
+    pub fn topic_positions(&self, topic: &str) -> Result<TopicPositions> {
         let md = self.topic_metadata(topic)?;
         let parts: Vec<(String, i32)> = md.topics[0]
             .partitions
@@ -667,6 +684,24 @@ impl Conn {
             .collect();
         let starts = self.list_offsets(&md, &parts, EARLIEST).unwrap_or_default();
         let ends = self.list_offsets(&md, &parts, LATEST).unwrap_or_default();
+        let mut positions = TopicPositions {
+            partitions: parts
+                .iter()
+                .map(|k| {
+                    (
+                        k.1,
+                        starts.get(k).copied().unwrap_or(0),
+                        ends.get(k).copied().unwrap_or(0),
+                    )
+                })
+                .collect(),
+            groups: vec![],
+        };
+        positions.partitions.sort();
+        let names: Vec<String> = self.list_group_names()?.into_iter().map(|g| g.0).collect();
+        if names.is_empty() {
+            return Ok(positions);
+        }
         let coords = self.coordinators(&names)?;
         let mut by_coord: BTreeMap<i32, Vec<String>> = BTreeMap::new();
         for (g, c) in coords {
@@ -734,6 +769,46 @@ impl Conn {
             }
         }
         out.sort_by(|a, b| a.group.cmp(&b.group));
+        positions.groups = out;
+        Ok(positions)
+    }
+
+    /// The consumer groups reading each topic, for the topic list: groups
+    /// with committed offsets on a topic or members assigned to it.
+    ///
+    /// One OffsetFetch and one DescribeGroups per group coordinator (all
+    /// groups batched), and no offset listing, so it stays cheap for the
+    /// brokers even with many topics.
+    pub fn consumer_groups_by_topic(&self) -> Result<BTreeMap<String, BTreeSet<String>>> {
+        let names: Vec<String> = self.list_group_names()?.into_iter().map(|g| g.0).collect();
+        let mut out: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
+        if names.is_empty() {
+            return Ok(out);
+        }
+        let mut by_coord: BTreeMap<i32, Vec<String>> = BTreeMap::new();
+        for (g, c) in self.coordinators(&names)? {
+            by_coord.entry(c).or_default().push(g);
+        }
+        for (coord, groups) in by_coord {
+            if let Ok(committed) = self.fetch_offsets(coord, &groups) {
+                for (g, r) in committed {
+                    if let Ok(m) = r {
+                        for (t, _) in m.keys() {
+                            out.entry(t.clone()).or_default().insert(g.clone());
+                        }
+                    }
+                }
+            }
+            for (g, d) in self.describe_groups(coord, &groups).unwrap_or_default() {
+                for m in d.members {
+                    for a in m.assigned {
+                        if let Some((t, _)) = a.rsplit_once('-') {
+                            out.entry(t.to_string()).or_default().insert(g.clone());
+                        }
+                    }
+                }
+            }
+        }
         Ok(out)
     }
 }
