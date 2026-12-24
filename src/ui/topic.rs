@@ -225,77 +225,7 @@ impl TopicPage {
             .auto_shrink([false, false])
             .show(ui, |ui| {
                 for c in cs {
-                    egui::Frame::group(ui.style()).show(ui, |ui| {
-                        ui.set_width(ui.available_width());
-                        ui.horizontal(|ui| {
-                            if ui
-                                .link(RichText::new(&c.group).strong().monospace())
-                                .clicked()
-                            {
-                                open = Some(c.group.clone());
-                            }
-                            widgets::subtle(ui, format!("{} · {} member(s)", c.state, c.members));
-                            ui.label(format!("consumed {}", fmt_count(c.consumed())));
-                            let lag = c.lag();
-                            let t = RichText::new(format!("lag {}", fmt_count(lag)));
-                            ui.label(if lag > 0 {
-                                t.color(widgets::warn_color(ui))
-                            } else {
-                                t.color(widgets::ok_color(ui))
-                            });
-                        });
-                        if !c.clients.is_empty() {
-                            for (id, host, ps) in &c.clients {
-                                widgets::subtle(
-                                    ui,
-                                    format!(
-                                        "client {id} ({host}) reads partition(s) {}",
-                                        ps.iter()
-                                            .map(|p| p.to_string())
-                                            .collect::<Vec<_>>()
-                                            .join(", ")
-                                    ),
-                                );
-                            }
-                        }
-                        egui::Grid::new(("tc", &c.group))
-                            .striped(true)
-                            .num_columns(5)
-                            .spacing([24.0, 4.0])
-                            .show(ui, |ui| {
-                                for h in ["Partition", "Committed", "Consumed", "End offset", "Lag"]
-                                {
-                                    ui.strong(h);
-                                }
-                                ui.end_row();
-                                for (p, committed, start, end) in &c.partitions {
-                                    ui.label(p.to_string());
-                                    ui.label(if *committed < 0 {
-                                        "–".into()
-                                    } else {
-                                        fmt_count(*committed)
-                                    });
-                                    ui.label(if *committed < 0 {
-                                        "0".into()
-                                    } else {
-                                        fmt_count((committed - start).max(0))
-                                    });
-                                    ui.label(fmt_count(*end));
-                                    let lag = if *committed >= 0 {
-                                        (end - committed).max(0)
-                                    } else {
-                                        (end - start).max(0)
-                                    };
-                                    let t = RichText::new(fmt_count(lag));
-                                    ui.label(if lag > 0 {
-                                        t.color(widgets::warn_color(ui))
-                                    } else {
-                                        t
-                                    });
-                                    ui.end_row();
-                                }
-                            });
-                    });
+                    super::consumers::group_card(ui, c, "tab", &mut open);
                 }
             });
         if let Some(g) = open {

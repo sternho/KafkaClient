@@ -3,6 +3,7 @@
 mod acls;
 mod brokers;
 mod clusters;
+mod consumers;
 mod groups;
 mod messages;
 mod overview;
